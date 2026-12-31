@@ -2,7 +2,8 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import json
 import numpy as np, pandas as pd, pytest
-import app as A, data, engine as E
+from datetime import datetime
+import app as A, data, engine as E, ideen as I
 
 CFG = {**E.DEFAULTS, "spread": 0, "allowance": 0}
 N = [t for t in data.universe() if t != data.ETF][:60]
@@ -18,20 +19,58 @@ def mk(close, div=None):
     ix = pd.bdate_range("2020-01-01", periods=len(next(iter(close.values())))); c = pd.DataFrame(close, ix, dtype=float)
     return E.Market(c, c, c * 0 if div is None else pd.DataFrame(div, ix, dtype=float))
 
-def test_kauf_verkauf_steuer_auf_den_cent():
-    m = mk({"A": [100, 100, 150]}); s = E.new_depot(CFG); E.step(s, CFG, m, 0)
-    s["orders"] = [{"t": "A", "side": "buy", "eur": 1001, "why": ""}]; E.step(s, CFG, m, 1)
-    assert s["pos"]["A"]["qty"] == pytest.approx(10) and s["cash"] == pytest.approx(8999)
-    s["orders"] = [{"t": "A", "side": "sell", "part": 1, "why": ""}]
-    vor = E.after_tax({**s, "equity": s["cash"] + 1500}, CFG); E.step(s, CFG, m, 2)
-    gain = 1499 - 1001
-    assert s["cash"] == pytest.approx(8999 + 1499 - gain * E.TAX) and vor == pytest.approx(10499 - 499 * E.TAX)
+X = data.ETF
+def eintrag(**k):
+    t = "Das ist ein ausreichend langer Beispieltext."
+    return {"art": "analyse", "id": "i1", "datum": "2026-11-05", "aktie": N[0], "urteil": "kaufen", "anteil": 10,
+            **{f: t for f in I.TEXTS["analyse"]}, "quellen": [{"titel": "a", "url": "https://a.de/1"}, {"titel": "b", "url": "https://b.de/1"}], **k}
 
-def test_verlusttoepfe():
-    s = E.new_depot(CFG); c = {**CFG, "allowance": 1000}; E._tax_year(s, "2020-05-01")
-    s["tax"]["gains"] = 3000; E._book_tax(s, c); assert s["taxes"] == pytest.approx(2000 * E.TAX)
-    s["tax"]["gains"] = -500; s["tax"]["div"] = 1500; E._book_tax(s, c); assert s["taxes"] == pytest.approx(500 * E.TAX)
-    E._tax_year(s, "2021-01-04"); s["tax"]["gains"] = 1700; E._book_tax(s, c); assert s["taxes"] == pytest.approx(700 * E.TAX)
+def test_idee_hin_und_zurueck_auf_den_cent():
+    m = mk({X: [100] * 5, "A": [50, 50, 50, 75, 75]}); c = {**CFG, "etf_spread": 0.1, "spread": 0.2}; s = E.new_depot(c)
+    E.step(s, c, m, 0, X, True); E.step(s, c, m, 1, X, True)
+    q0 = 9999 / 100.1; assert s["pos"][X]["qty"] == pytest.approx(q0) and s["cash"] == pytest.approx(0)
+    assert E.plan_buy(s, c, X, "A", 10, "i", "w", "2020-01-03") == pytest.approx(s["equity"] * .1); eur = s["orders"][0]["eur"]
+    E.step(s, c, m, 2, X, True)
+    assert s["fees"] == 3 and s["pos"]["A"]["cost"] == pytest.approx(eur) and s["cash"] == pytest.approx(0, abs=1e-6)
+    qa = (eur - 1) / 50.1; assert s["pos"]["A"]["qty"] == pytest.approx(qa)
+    vorher = E.after_tax(s, c, X); E.plan_sell(s, "i", "These erledigt"); E.step(s, c, m, 3, X, True)
+    gain = qa * 75 * .998 - 1 - eur; t = s["trades"][-1]
+    assert t["gain"] == pytest.approx(gain) and t["why"] == "These erledigt" and t["fee"] == 1 and t["slip"] == pytest.approx(qa * 75 * .002)
+    lost = s["trades"][1]["gain"] * .7; assert s["taxes"] == pytest.approx((gain + lost) * E.TAX)
+    E.step(s, c, m, 4, X, True); assert "A" not in s["pos"] and s["cash"] == pytest.approx(0) and s["fees"] == 5
+    assert vorher < s["equity"] + 1000
+
+def test_verlusttoepfe_getrennt():
+    s = E.new_depot(CFG); c = {**CFG, "allowance": 0}; E._tax_year(s, "2020-05-01"); T = s["tax"]
+    T["stock"] = -500; T["other"] = 300; E._book_tax(s, c); assert s["taxes"] == pytest.approx(300 * E.TAX)     # Aktienverlust hilft ETF nicht
+    T["stock"] = 500; T["other"] = -300; E._book_tax(s, c); assert s["taxes"] == pytest.approx(200 * E.TAX)     # umgekehrt schon
+    T["stock"] = -500; E._book_tax(s, c); assert s["taxes"] == pytest.approx(0)
+    E._tax_year(s, "2021-01-04"); assert T["stock_carry"] == -500 and T["other_carry"] == -300
+
+def test_obergrenze_notbremse_und_pruefung():
+    m = mk({X: [100] * 4, "A": [50, 50, 50, 37], "B": [9] * 4, "C": [9] * 4}); s = E.new_depot(CFG)
+    E.step(s, CFG, m, 0, X, True); E.step(s, CFG, m, 1, X, True)
+    assert E.plan_buy(s, CFG, X, "A", 20, "a", "", "") and E.plan_buy(s, CFG, X, "B", 20, "b", "", "") and not E.plan_buy(s, CFG, X, "C", 20, "c", "", "")
+    E.step(s, CFG, m, 2, X, True); assert not E.exits(s, CFG, "2020-01-03")
+    E.step(s, CFG, m, 3, X, True); r = E.exits(s, CFG, "2020-01-06"); assert len(r) == 1 and r[0][0] == "a" and "Notbremse: 26" in r[0][1]
+    assert {i for i, _ in E.exits(s, CFG, "2020-07-20")} == {"a", "b"}
+
+def test_buchhaltung_mit_vielen_ideen():
+    p = fake(900, names=N + [X]); m = E.Market(*(p[k] for k in ("open", "close", "div", "volume"))); c = {**E.DEFAULTS, "monthly": 150}
+    s = E.new_depot(c); rng = np.random.default_rng(1)
+    for i in range(300, 900):
+        E.step(s, c, m, i, X, True); assert s["cash"] >= -30        # Steuer kann kurz vor dem Umschichten fällig werden
+        for k, w in E.exits(s, c, m.dates[i]): E.plan_sell(s, k, w)
+        if i % 9 == 0:
+            t = N[rng.integers(60)]
+            if t not in s["pos"] and not any(o["t"] == t for o in s["orders"]): E.plan_buy(s, c, X, t, 10, f"{i}", "", m.dates[i])
+        if i % 31 == 0:
+            k = [q["idea"] for q in s["pos"].values() if q.get("idea")]
+            if k: E.plan_sell(s, k[0], "")
+        assert E.ideas_value(s, X) < .75 * s["equity"]
+    f = sum(t["qty"] * t["price"] * (1 if t["side"] == "sell" else -1) for t in s["trades"]); assert len(s["trades"]) > 80
+    assert s["cash"] == pytest.approx(s["paid_in"] + f - s["fees"] - s["taxes"] + s["dividends"], abs=1e-6)
+    assert all(t["why"] is not None for t in s["trades"])
 
 def test_ranking_kennt_keine_zukunft_und_filtert():
     p = fake(); f = lambda n: E.Market(*(p[k][:n] for k in ("open", "close", "div", "volume")))
@@ -39,30 +78,6 @@ def test_ranking_kennt_keine_zukunft_und_filtert():
     rank, tradable = E.ranking(f(700), 699); assert rank and set(rank) <= set(tradable)
     p["volume"][rank[0]] = 10; p["close"].iloc[-25:, p["close"].columns.get_loc(rank[1])] = 77.0
     r2, _ = E.ranking(f(700), 699); assert rank[0] not in r2 and rank[1] not in r2
-
-def test_buchhaltung_und_grenzen_ueber_jahre():
-    p = fake(1500); m = E.Market(*(p[k] for k in ("open", "close", "div", "volume"))); cfg = {**E.DEFAULTS, "monthly": 200, "stop_loss": 20}
-    sec = lambda t: str(N.index(t) % 5)
-    for kind in ("trend", "zufall"):
-        s = E.new_depot(cfg)
-        for i in range(300, 1500):
-            E.step(s, cfg, m, i); assert s["cash"] >= -1e-6 and len(s["pos"]) <= 20
-            if i % 125 == 50:
-                rank, tr = E.ranking(m, i)
-                E.select(s, cfg, rank, sec, lambda t: t != N[0]) if kind == "trend" else E.select_random(s, cfg, tr, 4, i)
-                if kind == "trend":
-                    bought = [o["t"] for o in s["orders"] if o["side"] == "buy"]; assert N[0] not in bought
-                    out = {o["t"] for o in s["orders"] if o["side"] == "sell" and o["part"] >= 1}
-                    final = (set(s["pos"]) - out) | set(bought); assert max(sum(sec(t) == str(k) for t in final) for k in range(5)) <= 5
-        flow = sum(t["qty"] * t["price"] * (1 if t["side"] == "sell" else -1) for t in s["trades"])
-        assert len(s["trades"]) > 20
-        assert s["cash"] == pytest.approx(s["paid_in"] + flow - s["fees"] - s["taxes"] + s["dividends"], abs=1e-6)
-
-def test_kauf_wartet_wenn_boerse_zu():
-    m = mk({"A": [100, np.nan, np.nan, 100], "B": [5, 5, 5, 5]}); s = E.new_depot(CFG); E.step(s, CFG, m, 0)
-    s["orders"] = [{"t": "A", "side": "buy", "eur": 500, "why": ""}]
-    for i in (1, 2): E.step(s, CFG, m, i); assert s["orders"] and not s["pos"]
-    E.step(s, CFG, m, 3); assert "A" in s["pos"]
 
 def test_waehrung_split_und_feiertag():
     ix = pd.bdate_range("2024-01-01", periods=6); u = {"X.L": {"waehrung": "GBp"}, "Y": {"waehrung": "USD"}}; c = {}
@@ -80,38 +95,73 @@ def test_waehrung_split_und_feiertag():
 def test_termine():
     assert A.next_date("2026-12-30") == "2027-07-01" and A.next_date("2027-07-01") == "2028-01-01" and A.next_date("2027-04-20") == "2027-07-01"
 
+
+def test_eintraege_werden_streng_geprueft():
+    ok = lambda **k: I.check(eintrag(**k), data.universe(), X); ok()
+    for bad in (dict(aktie="GIBTSNICHT"), dict(aktie=X), dict(anteil=50), dict(these="kurz"), dict(urteil="ja"), dict(art="x"), dict(urteil="beobachten"),
+                dict(quellen=[{"url": "https://a.de/1"}, {"url": "https://a.de/2"}]), dict(quellen=[{"url": "javascript:alert(1)"}])):
+        with pytest.raises(ValueError): ok(**bad)
+
+def test_erste_moegliche_eroeffnung():
+    f = lambda h, m, r: I.first_open(datetime(2026, 11, 5, h, m), r)
+    assert f(8, 30, "Europa") == "2026-11-05" and f(8, 56, "Europa") == "2026-11-06" and f(9, 30, "Europa") == "2026-11-06"
+    assert f(9, 30, "USA") == "2026-11-05" and f(15, 26, "USA") == "2026-11-06"
+
 @pytest.fixture
 def web(tmp_path, monkeypatch):
-    p = fake(names=N + [data.ETF]); clock = {"d": "2026-11-02"}
+    p = fake(names=N + [X]); clock = {"d": "2026-11-04"}; book = {"eintraege": [], "laeufe": []}
     def fetch(tickers, start, uni):
         return {k: (v.loc[start:clock["d"], list(tickers)] if isinstance(v, pd.DataFrame) else v) for k, v in p.items()}
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None): return datetime.fromisoformat(clock["d"] + "T08:20") + pd.Timedelta(days=1)
+    monkeypatch.setattr(A, "datetime", Now); monkeypatch.setattr(A, "read_journal", lambda: json.loads(json.dumps(book)))
     monkeypatch.setattr(A, "DATA_DIR", str(tmp_path)); monkeypatch.setattr(data, "fetch", fetch)
-    monkeypatch.setattr(A, "UNI", {t: data.universe()[t] for t in N + [data.ETF]})
+    monkeypatch.setattr(A, "UNI", {t: data.universe()[t] for t in N + [X]})
     monkeypatch.setattr(data, "makes_profit", lambda t: True); monkeypatch.setattr(data, "last_complete_day", lambda: pd.Timestamp(clock["d"]))
-    A.box.update(d=None, scan=None, loaded_for=None, tried=0., note="", detail={}); A.load()
-    def go(day): clock["d"] = day; A.box.update(tried=0., loaded_for=None); A.refresh(); assert A.box["ok"], A.box["note"]
-    return go, A.app.test_client()
+    A.box.update(d=None, scan=None, loaded_for=None, tried=0., note="", idea_note="", detail={}); A.load()
+    def go(day=None, poll=True):
+        if day: clock["d"] = day; A.box.update(tried=0., loaded_for=None); A.refresh(); assert A.box["ok"], A.box["note"]
+        if poll: A.poll(True); assert not A.box["idea_note"], A.box["idea_note"]
+    return go, A.app.test_client(), book
 
-def test_ablauf_im_server(web):
-    go, c = web; h = {"X-Depot": "1"}; go("2026-11-02"); r = c.get("/api/status").json
-    assert r["orders"] and not r["pos"] and r["next_select"] == "2027-07-01" or r["next_select"] == "2027-01-01"
-    go("2026-11-06"); r = c.get("/api/status").json; assert len(r["pos"]) >= 15 and r["comp"]["etf"]["count"] == 1 and len(r["lines"]["zufall"]) == len(r["days"])
-    a = json.dumps(A.box["d"]["depots"]); A.load(); assert json.dumps(A.box["d"]["depots"]) == a
-    t = r["pos"][0]["t"]; x = c.get("/api/stock/" + t).json; assert x["held"] and x["why"].startswith("Platz") and x["trades"]
-    assert len(c.get("/api/stocks").json["rows"]) == 60 and c.get("/api/stock/quatsch").status_code == 404
-    assert c.post("/api/pause", json={"on": True}).status_code == 403
-    c.post("/api/pause", json={"on": True}, headers=h); go("2026-11-20"); assert c.get("/api/status").json["paused"]
-    assert c.post("/api/settings", json={"positions": 999}, headers=h).status_code == 400
-    c.post("/api/reset", json={**E.DEFAULTS, "start_capital": 5000}, headers=h); assert c.get("/api/status").json["equity"] == 5000
+def test_ganzer_ablauf_mit_dokumentation(web):
+    go, c, book = web; S = lambda: c.get("/api/status").json; go("2026-11-04"); r = S()
+    assert [o["t"] for o in r["orders"]] == [X] and r["comp"]["trend"]["equity"] == 10000
+    go("2026-11-05"); book["eintraege"] += [eintrag(datum="2026-11-06"), eintrag(id="i2", urteil="nein", aktie=N[1]), eintrag(id="i3", anteil=99), eintrag(id="alt", aktie=N[2], datum="2026-10-01")]
+    book["laeufe"].append({"zeit": "2026-11-06 08:12", "text": "Drei Firmen geprüft"}); go(); go(); r = S()
+    assert [j["status"] for j in r["journal"][::-1]] == ["umgesetzt", "nein", "ungültig", "abgelehnt"] and r["runs"][0]["text"].startswith("Drei")
+    assert "rund" in r["journal"][-1]["note"] and [o["t"] for o in r["orders"]] == [N[0]]
+    go("2026-11-06"); r = S(); assert {p["t"] for p in r["pos"]} == {X, N[0]} and r["trades"][0]["these"]
+    luck = A.box["d"]["depots"]["zufall"]["pos"]; assert len(luck) == 2 and [p["idea"] for t, p in luck.items() if t != X] == ["i1"]
+    book["eintraege"].append({"art": "verkauf", "id": "v1", "datum": "2026-11-12", "aktie": N[0], "grund": "Der Auftrag wurde storniert.", "quellen": []})
+    go("2026-11-11"); go("2026-11-13"); r = S(); assert [p["t"] for p in r["pos"]] == [X] and list(A.box["d"]["depots"]["zufall"]["pos"]) == [X]
+    t = next(t for t in r["trades"] if t["side"] == "sell" and not t["etf"]); assert t["why"] == "Der Auftrag wurde storniert." and t["gain"] is not None
+    x = c.get("/api/tagebuch.csv").get_data(as_text=True); assert "storniert" in x and "https://a.de/1" in x and x.count("\n") >= 10
+    a = json.dumps(A.box["d"]); A.load(); assert json.dumps(A.box["d"]) == a
+    assert c.get("/api/stock/" + N[0]).json["journal"] == ["v1", "i1"] and c.get("/api/stock/quatsch").status_code == 404
 
 def test_nachholen_gleich_taeglich(web):
-    go, c = web; go("2026-11-02"); s = json.dumps(A.box["d"])
-    for d in pd.bdate_range("2026-11-03", "2026-12-10"): go(str(d.date()))
-    a = [c_[2] for c_ in A.box["d"]["depots"]["trend"]["curve"]]
-    A.box["d"] = json.loads(s); go("2026-12-10"); b = [c_[2] for c_ in A.box["d"]["depots"]["trend"]["curve"]]
-    assert a == pytest.approx(b, abs=.02)
+    go, c, book = web; go("2026-11-02"); go("2026-11-03"); book["eintraege"].append(eintrag(datum="2026-11-04")); go(); s = json.dumps(A.box["d"])
+    for d in pd.bdate_range("2026-11-04", "2026-12-10"): go(str(d.date()))
+    w = lambda: {k: [x[2] for x in v["curve"]] for k, v in A.box["d"]["depots"].items()}
+    a = w(); A.box["d"] = json.loads(s); go("2026-12-10"); b = w()
+    for k in a: assert a[k] == pytest.approx(b[k], abs=.02)
 
-def test_nur_home_assistant_darf_rein(web, monkeypatch):
-    monkeypatch.setattr(A, "INGRESS", True); c = web[1]
-    assert c.get("/", environ_base={"REMOTE_ADDR": "172.30.33.9"}).status_code == 403
-    assert c.get("/", environ_base={"REMOTE_ADDR": A.INGRESS_IP}).status_code == 200
+def test_schutz_pause_neustart(web, monkeypatch):
+    go, c, book = web; h = {"X-Depot": "1"}; go("2026-11-04"); assert c.post("/api/pause", json={"on": True}).status_code == 403
+    c.post("/api/pause", json={"on": True}, headers=h); book["eintraege"].append(eintrag()); go("2026-11-05"); assert not A.box["d"]["journal"] and not A.box["d"]["depots"]["ideen"]["pos"]
+    assert c.post("/api/settings", json={"stop": 999}, headers=h).status_code == 400
+    c.post("/api/reset", json={**E.DEFAULTS, "start_capital": 5000}, headers=h); assert c.get("/api/status").json["equity"] == 5000
+    monkeypatch.setattr(A, "INGRESS", True)
+    assert c.get("/", environ_base={"REMOTE_ADDR": "172.30.33.9"}).status_code == 403 and c.get("/", environ_base={"REMOTE_ADDR": A.INGRESS_IP}).status_code == 200
+
+def test_split_zaehlt_nur_einmal(web, monkeypatch):
+    go, c, book = web; go("2026-11-02"); go("2026-11-03"); q = A.box["d"]["depots"]["etf"]["pos"][X]["qty"]; old = data.fetch
+    monkeypatch.setattr(data, "fetch", lambda *a: {**old(*a), "splits": [("2026-11-04", X, 2.0), ("2026-11-09", X, 2.0)]})
+    for d in ("2026-11-04", "2026-11-05", "2026-11-06"): go(d)
+    assert A.box["d"]["depots"]["etf"]["pos"][X]["qty"] == pytest.approx(2 * q)
+
+def test_tabelle_ohne_formeln(web):
+    go, c, book = web; go("2026-11-04"); book["eintraege"].append(eintrag(urteil="nein", these="=HYPERLINK(1) boese Formel")); go()
+    x = c.get("/api/tagebuch.csv").get_data(as_text=True); assert ";'=HYPERLINK" in x and ";';" not in x

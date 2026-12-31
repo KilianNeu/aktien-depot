@@ -1,22 +1,32 @@
 """Webserver und täglicher Ablauf des Übungsdepots."""
+import csv
+import io
 import json
 import logging
 import os
 import threading
 import time
+import urllib.request
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 import data
 import engine
+import ideen
 
 DATA_DIR = os.environ.get("DATA_DIR", os.path.join(data.HERE, "daten"))
 INGRESS = os.environ.get("INGRESS") == "1"      # läuft hinter Home Assistant
 INGRESS_IP = "172.30.32.2"
 RETRY = 2 * 3600
-KINDS = ("trend", "etf", "zufall")
+KINDS = ("ideen", "etf", "zufall", "trend")
+PARK = ("ideen", "etf", "zufall")
+TAGEBUCH = os.environ.get(
+    "TAGEBUCH", "https://raw.githubusercontent.com/KilianNeu/aktien-depot/ideen/tagebuch.json")
+POLL = 600
 UNI = data.universe()
 
 log = logging.getLogger("depot")
@@ -25,7 +35,7 @@ app.config["MAX_CONTENT_LENGTH"] = 20_000
 lock = threading.RLock()         # schützt box["d"]
 refresh_lock = threading.Lock()  # höchstens ein Kursabruf gleichzeitig
 box = {"d": None, "scan": None, "missing": [], "note": "", "busy": "Startet …", "ok": False,
-       "loaded_for": None, "tried": 0.0, "detail": {}}
+       "loaded_for": None, "tried": 0.0, "detail": {}, "polled": 0.0, "idea_note": ""}
 
 
 def path(name):
@@ -41,8 +51,9 @@ def write(name, obj):
 
 
 def fresh(cfg):
-    return {"version": 2, "cfg": cfg, "depots": {k: engine.new_depot(cfg) for k in KINDS},
-            "next_select": None, "hold": None, "paused": False, "profit": {}}
+    return {"version": 3, "cfg": cfg, "depots": {k: engine.new_depot(cfg) for k in KINDS},
+            "next_select": None, "hold": None, "paused": False, "profit": {},
+            "journal": [], "runs": []}
 
 
 def load():
@@ -51,8 +62,8 @@ def load():
     if os.path.exists(path("depot.json")):
         with open(path("depot.json"), encoding="utf-8") as f:
             d = json.load(f)
-        if d.get("version") != 2:       # Stand der ersten Programmversion aufheben, neu beginnen
-            os.replace(path("depot.json"), path("depot-version1.json"))
+        if d.get("version") != 3:       # Stand älterer Programmversionen aufheben, neu beginnen
+            os.replace(path("depot.json"), path(f"depot-version{d.get('version', 1)}.json"))
             d = None
     if d:
         d["cfg"] = engine.clean_settings(d["cfg"])
@@ -83,7 +94,7 @@ def next_date(day):
 def process(d, prices, today):
     """Neue Börsentage in allen drei Depots nachrechnen. Gibt False zurück, wenn gewartet wird."""
     mkt = engine.Market(prices["open"], prices["close"], prices["div"])
-    last = d["depots"]["trend"]["last_day"]
+    last = d["depots"]["ideen"]["last_day"]
     note = ""
     if last:
         odd = data.suspicious(prices, last, needed(d))
@@ -96,10 +107,17 @@ def process(d, prices, today):
             note = f"Der Kurssprung bei {names} wurde nach 3 Tagen übernommen."
     d["hold"] = None
     todo = [len(mkt.dates) - 1] if last is None else [i for i, x in enumerate(mkt.dates) if x > last]
-    for kind, st in d["depots"].items():
-        engine.apply_splits(st, prices["splits"])
-        for i in todo:
-            engine.step(st, d["cfg"], mkt, i, d["paused"], data.ETF if kind == "etf" else None)
+    # Nur Splits bis zum letzten verarbeiteten Tag, sonst würden sie morgen noch einmal zählen
+    splits = [x for x in prices["splits"] if x[0] <= mkt.dates[-1]]
+    for st in d["depots"].values():
+        engine.apply_splits(st, splits)
+    for i in todo:
+        for kind, st in d["depots"].items():
+            engine.step(st, d["cfg"], mkt, i, data.ETF, kind in PARK, d["paused"])
+        if not d["paused"]:
+            for idea, why in engine.exits(d["depots"]["ideen"], d["cfg"], mkt.dates[i]):
+                engine.plan_sell(d["depots"]["ideen"], idea, why)
+                engine.plan_sell(d["depots"]["zufall"], idea, "Verkauf gleichzeitig mit der Idee")
     box["note"] = note
     return True
 
@@ -132,8 +150,7 @@ def do_select(d, scan):
             p = d["profit"][t] = [scan["day"], data.makes_profit(t)]
         return p[1]
 
-    sells = engine.select(d["depots"]["trend"], d["cfg"], scan["rank"], lambda t: UNI[t]["branche"], profit)
-    engine.select_random(d["depots"]["zufall"], d["cfg"], scan["tradable"], sells, scan["day"])
+    engine.select(d["depots"]["trend"], d["cfg"], scan["rank"], lambda t: UNI[t]["branche"], profit)
     d["next_select"] = next_date(scan["day"])
 
 
@@ -149,7 +166,7 @@ def refresh(force=False):
         with lock:      # auf einer Kopie rechnen: ganz oder gar nicht
             base = box["d"]
             d = json.loads(json.dumps(base))
-        last = d["depots"]["trend"]["last_day"] or day
+        last = d["depots"]["ideen"]["last_day"] or day
         names = {t for t in needed(d) if t in UNI}
         prices = data.fetch(names, (pd.Timestamp(last) - pd.Timedelta(days=20)).strftime("%Y-%m-%d"), UNI)
         going = process(d, prices, day)
@@ -157,7 +174,7 @@ def refresh(force=False):
             return
         due = going and not d["paused"] and (d["next_select"] is None or day >= d["next_select"])
         old = box["scan"]
-        behind = old and old["day"] < d["depots"]["trend"]["last_day"]
+        behind = old and old["day"] < d["depots"]["ideen"]["last_day"]
         if not old or (due and behind) or (pd.Timestamp(day) - pd.Timestamp(old["day"])).days >= 7:
             box["scan"] = do_scan(day)
             write("scan.json", box["scan"])
@@ -167,7 +184,7 @@ def refresh(force=False):
             if not commit(base, d):
                 return
         box.update(loaded_for=day, ok=True, missing=prices["missing"])
-        log.info("Kurse bis %s verarbeitet", d["depots"]["trend"]["last_day"])
+        log.info("Kurse bis %s verarbeitet", d["depots"]["ideen"]["last_day"])
     except Exception as e:
         log.exception("Kursabruf fehlgeschlagen")
         box.update(ok=False, note=f"Kursabruf fehlgeschlagen, neuer Versuch in 2 Stunden: {e}")
@@ -196,9 +213,71 @@ def change(fn):
     return jsonify(ok=True)
 
 
+def facts(t):
+    """Darf die Aktie gekauft werden? Nur harte Voraussetzungen, kein Urteil über die Idee."""
+    today = data.last_complete_day()
+    p = data.fetch([t], (today - pd.DateOffset(months=6)).strftime("%Y-%m-%d"), UNI)
+    c = p["close"][t].dropna()
+    turnover = float((p["volume"][t] * p["close"][t]).dropna()[-60:].median()) if len(c) else 0
+    if not len(c) or (today - c.index[-1]).days > 7:
+        return {"ok": False, "why": "Für die Aktie gibt es keinen aktuellen Kurs."}
+    if turnover < engine.MIN_TURNOVER:
+        return {"ok": False, "why": "Die Aktie wird zu wenig gehandelt."}
+    return {"ok": True, "why": "", "price": float(c.iloc[-1])}
+
+
+def read_journal():
+    req = urllib.request.Request(TAGEBUCH, headers={"User-Agent": "aktien-depot", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raw = r.read(5_000_001)
+    if len(raw) > 5_000_000:
+        raise ValueError("Das Tagebuch ist zu groß")
+    return json.loads(raw)
+
+
+def poll(force=False):
+    """Neue Einträge der täglichen Analyse abholen und umsetzen."""
+    if box["d"]["paused"] or not box["d"]["depots"]["ideen"]["last_day"] or not box["scan"] or \
+            (not force and time.time() - box["polled"] < POLL) or not refresh_lock.acquire(blocking=False):
+        return
+    try:
+        box["polled"] = time.time()
+        book = read_journal()
+        now = datetime.now(ZoneInfo("Europe/Berlin"))
+        base = box["d"]
+        d = json.loads(json.dumps(base))
+        known = {j["id"] for j in d["journal"]}
+        for raw in book.get("eintraege", []):
+            key = str(raw.get("id") if isinstance(raw, dict) else raw)[:60]
+            if key in known:
+                continue
+            known.add(key)
+            entry = {"id": key, "seen": now.strftime("%Y-%m-%d %H:%M")}
+            try:
+                e = ideen.check(raw, UNI, data.ETF)
+                buy = e.get("urteil") == "kaufen"
+                f = facts(e["aktie"]) if buy else {"ok": True}
+                status, note = ideen.apply(d, e, UNI, data.ETF, now, f, box["scan"]["tradable"])
+                entry.update(e, status=status, note=note, price=f.get("price"))
+            except ValueError as x:
+                entry.update(art="fehler", status="ungültig", note=str(x))
+            d["journal"].append(entry)
+        d["runs"] = [{"zeit": str(r.get("zeit"))[:30], "text": str(r.get("text"))[:1500]}
+                     for r in book.get("laeufe", [])[-60:] if isinstance(r, dict)]
+        if d["journal"] != base["journal"] or d["runs"] != base["runs"]:
+            commit(base, d)
+        box["idea_note"] = ""
+    except Exception as e:
+        log.warning("Tagebuch nicht abrufbar: %s", e)
+        box["idea_note"] = f"Das Analyse-Tagebuch war nicht abrufbar, neuer Versuch in 10 Minuten: {e}"
+    finally:
+        refresh_lock.release()
+
+
 def worker():
     while True:
         refresh()
+        poll()
         time.sleep(60)
 
 
@@ -231,36 +310,80 @@ def info(t):
     return {"t": t, "name": u.get("name", t), "region": u.get("region", ""), "sector": u.get("branche", "")}
 
 
+def book_value(d, x):
+    """Trade mit der dazugehörigen Analyse verbinden."""
+    j = next((j for j in d["journal"] if j["id"] == x.get("idea") and j.get("art") == "analyse"), None)
+    return {**x, **info(x["t"]), "etf": x["t"] == data.ETF, "these": j and j["these"]}
+
+
 @app.get("/api/status")
 def status():
     d, scan = box["d"], box["scan"]
-    st, rows = d["depots"]["trend"], (scan or {}).get("rows", {})
-    pos = []
+    st, pos = d["depots"]["ideen"], []
     for t, p in st["pos"].items():
         v = engine.worth(p)
         pos.append({**info(t), "qty": p["qty"], "value": v, "gain": v - p["cost"], "since": p["since"],
-                    "pct": (v / p["cost"] - 1) * 100, "place": rows.get(t, {}).get("place")})
-    pos.sort(key=lambda p: -p["value"])
-    comp = {k: {"equity": s["equity"], "net": engine.after_tax(s, d["cfg"], engine.ETF_SHARE if k == "etf" else 1.0),
-                "perf": s["index"] - 100, "fees": s["fees"], "taxes": s["taxes"], "count": len(s["trades"]),
-                "low": min(engine.np.array([c[1] for c in s["curve"]] or [100]) /
-                           engine.np.maximum.accumulate([c[1] for c in s["curve"]] or [100])) * 100 - 100}
-            for k, s in d["depots"].items()}
-    return jsonify(ok=box["ok"], busy=box["busy"], note=box["note"], paused=d["paused"], cfg=d["cfg"],
+                    "pct": (v / p["cost"] - 1) * 100, "etf": t == data.ETF, "idea": p.get("idea"),
+                    "review": p.get("review")})
+    pos.sort(key=lambda p: (p["etf"], -p["value"]))
+    comp = {}
+    for k, s in d["depots"].items():
+        c = np.array([c[1] for c in s["curve"]] or [100.0])
+        comp[k] = {"equity": s["equity"], "net": engine.after_tax(s, d["cfg"], data.ETF), "perf": s["index"] - 100,
+                   "fees": s["fees"], "slip": s["slip"], "taxes": s["taxes"], "count": len(s["trades"]),
+                   "low": float((c / np.maximum.accumulate(c)).min()) * 100 - 100}
+    note = " ".join(x for x in (box["note"], box["idea_note"]) if x)
+    return jsonify(ok=box["ok"], busy=box["busy"], note=note, paused=d["paused"], cfg=d["cfg"],
                    missing=[info(t)["name"] for t in box["missing"]], limits=engine.LIMITS,
                    day=st["last_day"], equity=st["equity"], cash=st["cash"], paid_in=st["paid_in"],
-                   fees=st["fees"], taxes=st["taxes"], dividends=st["dividends"], pos=pos, comp=comp,
-                   orders=[{**o, **info(o["t"])} for o in st["orders"]],
-                   trades=[{**o, **info(o["t"])} for o in st["trades"][-200:][::-1]],
-                   next_select=d["next_select"], scan_day=(scan or {}).get("day"),
+                   fees=st["fees"], slip=st["slip"], taxes=st["taxes"], dividends=st["dividends"],
+                   pos=pos, comp=comp, orders=[book_value(d, o) for o in st["orders"]],
+                   trades=[{**book_value(d, x), "n": n} for n, x in enumerate(st["trades"])][-300:][::-1],
+                   journal=[{**j, **(info(j["aktie"]) if j.get("aktie") else {})} for j in d["journal"][-300:][::-1]],
+                   runs=d["runs"][::-1], next_select=d["next_select"], scan_day=(scan or {}).get("day"),
                    days=[c[0] for c in st["curve"]],
                    lines={k: [c[1] for c in s["curve"]] for k, s in d["depots"].items()})
+
+
+def de(v, n=2):
+    return "" if v is None else f"{v:.{n}f}".replace(".", ",")
+
+
+@app.get("/api/tagebuch.csv")
+def export():
+    """Alle Käufe, Verkäufe und Analysen mit Gründen, für Excel."""
+    d, out = box["d"], io.StringIO()
+    w = csv.writer(out, delimiter=";")
+    # Führende Zeichen entschärfen, die Excel als Formel deuten würde
+    safe = lambda r: ["'" + x if isinstance(x, str) and x and x[0] in "=+-@" and not x[1:2].isdigit() else x for x in r]
+    w.writerow(["Datum", "Was", "Aktie", "Kürzel", "Stück", "Kurs €", "Betrag €", "Gebühr €", "Kursabstand €",
+                "Gewinn nach Gebühren €", "Gewinn %", "Steuer €", "Grund", "These", "Ereignis", "Gegenargument",
+                "Widerlegt wenn", "Quellen"])
+    by = {j["id"]: j for j in d["journal"]}
+    rows = []
+    for x in d["depots"]["ideen"]["trades"]:
+        j = by.get(x.get("idea"), {})
+        rows.append([x["day"], "Kauf" if x["side"] == "buy" else "Verkauf", info(x["t"])["name"], x["t"],
+                     de(x["qty"], 4), de(x["price"]), de(x["qty"] * x["price"]), de(x["fee"]), de(x["slip"]),
+                     de(x.get("gain")), de(x.get("pct"), 1), de(x.get("tax")), x["why"], j.get("these", ""),
+                     j.get("ereignis", ""), j.get("gegenargument", ""), j.get("widerlegt_wenn", ""),
+                     " | ".join(q["url"] for q in j.get("quellen", []))])
+    for j in d["journal"]:
+        rows.append([j["seen"][:10], f"Analyse: {j.get('urteil') or j['art']} ({j['status']})",
+                     info(j["aktie"])["name"] if j.get("aktie") else "", j.get("aktie", ""), "", "", "", "", "", "",
+                     "", "", j.get("grund") or j["note"], j.get("these", ""), j.get("ereignis", ""),
+                     j.get("gegenargument", ""), j.get("widerlegt_wenn", ""),
+                     " | ".join(q["url"] for q in j.get("quellen", []))])
+    for r in sorted(rows, key=lambda r: r[0]):
+        w.writerow(safe(r))
+    return Response("\ufeff" + out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=aktien-tagebuch.csv"})
 
 
 @app.get("/api/stocks")
 def stocks():
     d, scan = box["d"], box["scan"] or {"rows": {}, "day": None}
-    held = set(d["depots"]["trend"]["pos"])
+    held = set(d["depots"]["ideen"]["pos"])
     out = [{**info(t), **r, "held": t in held, "profit": d["profit"].get(t, [0, None])[1]}
            for t, r in scan["rows"].items()]
     out.sort(key=lambda r: (r["place"] or 9999, r["name"]))
@@ -286,29 +409,12 @@ def stock(t):
         box["detail"][t] = hit
     r = (box["scan"] or {"rows": {}})["rows"].get(t, {})
     profit = d["profit"].get(t, [0, None])[1]
-    if profit is None:
+    if profit is None and t != data.ETF:
         profit = data.makes_profit(t)
-    st = d["depots"]["trend"]
-    held, cfg, why = t in st["pos"], d["cfg"], ""
-    if t == data.ETF:
-        why = "Dient nur als Vergleich."
-    elif held:
-        why = next((x["why"] for x in reversed(st["trades"]) if x["t"] == t and x["side"] == "buy"
-                    and "aufstocken" not in x["why"]), "")
-    elif any(o["t"] == t for o in st["orders"]):
-        why = "Kauf ist für den nächsten Börsentag geplant."
-    elif not r.get("trade"):
-        why = "Nicht handelbar: zu wenig Umsatz, zu kurze Historie oder laufende Übernahme."
-    elif not r.get("place"):
-        why = "Kein Aufwärtstrend."
-    elif profit is False:
-        why = "Die Firma macht Verlust."
-    elif r["place"] > cfg["positions"]:
-        why = f"Platz {r['place']} reicht nicht für die besten {cfg['positions']}."
-    else:
-        why = "Guter Platz, aber die Branche ist schon voll oder die Auswahl war früher."
+    st = d["depots"]["ideen"]
     return jsonify(**info(t), **{k: hit[k] for k in ("days", "price", "avg")}, place=r.get("place"),
-                   mom=r.get("mom"), profit=profit, held=held, why=why,
+                   mom=r.get("mom"), profit=profit, held=t in st["pos"], etf=t == data.ETF,
+                   journal=[j["id"] for j in d["journal"] if j.get("aktie") == t][::-1],
                    trades=[{"day": x["day"], "side": x["side"]} for x in st["trades"] if x["t"] == t])
 
 
@@ -349,7 +455,7 @@ def reset():
 def do_refresh():
     if time.time() - box["tried"] < 60:     # Yahoo nicht mit Anfragen überhäufen
         raise ValueError("Bitte eine Minute warten")
-    box.update(loaded_for=None, tried=0.0)
+    box.update(loaded_for=None, tried=0.0, polled=0.0)
     return jsonify(ok=True)
 
 

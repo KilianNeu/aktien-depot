@@ -1,21 +1,31 @@
 """Handelslogik des Übungsdepots. Reine Rechnung: kein Netz, kein Broker, kein echtes Geld.
 
+Vier Depots laufen nebeneinander:
+  ideen   ETF als Parkplatz, dazu einzelne Aktien nach einer geprüften These
+  etf     nur der ETF
+  zufall  wie "ideen", aber bei jedem Kauf eine gewürfelte Aktie
+  trend   feste Trend-Regel, zweimal im Jahr neue Auswahl
+
 Ablauf je Börsentag: Dividenden -> geplante Orders zum heutigen Eröffnungskurs -> Bewertung
-zum Schlusskurs. Zweimal im Jahr wird nach dem Schlusskurs neu ausgewählt, gehandelt wird
-frühestens am nächsten Börsentag. So nutzt keine Entscheidung Kurse aus der Zukunft.
+zum Schlusskurs. Gehandelt wird immer frühestens zur nächsten Eröffnung nach der Entscheidung. So nutzt keine Entscheidung Kurse aus der Zukunft.
 """
 import random
 
 import numpy as np
+import pandas as pd
 
 TAX = 0.25 * 1.055  # Abgeltungsteuer + Soli, ohne Kirchensteuer
 ETF_SHARE = 0.7     # bei Aktien-ETFs sind 30 % des Gewinns steuerfrei
 DEFAULTS = {"start_capital": 10000.0, "monthly": 0.0, "positions": 20, "keep_rank": 80,
-            "stop_loss": 0.0, "fee": 1.0, "spread": 0.2, "allowance": 1000.0}
+            "stop": 25.0, "ideas_max": 40.0, "fee": 1.0, "spread": 0.2, "etf_spread": 0.05,
+            "allowance": 1000.0}
 LIMITS = {"start_capital": (1000, 10_000_000), "monthly": (0, 100_000), "positions": (5, 50),
-          "keep_rank": (5, 300), "stop_loss": (0, 90), "fee": (0, 100), "spread": (0, 5),
+          "keep_rank": (5, 300), "stop": (5, 90), "ideas_max": (5, 100), "fee": (0, 100),
+          "spread": (0, 5), "etf_spread": (0, 5),
           "allowance": (0, 2000)}
 MIN_ORDER = 50.0
+MIN_PARK = 250.0            # kleinere Beträge warten, damit die Gebühr nicht zu viel frisst
+REVIEW_MONTHS, REVIEW_GRACE = 6, 14
 MIN_TURNOVER = 1_000_000    # Euro Umsatz je Tag
 SECTOR_MAX = 0.25
 ORDER_DAYS = 5              # so viele Tage bleibt ein Kauf offen, wenn die Börse zu hat
@@ -74,22 +84,26 @@ def ranking(mkt, i):
 def new_depot(cfg):
     return {"cash": cfg["start_capital"], "paid_in": cfg["start_capital"], "pos": {}, "orders": [],
             "trades": [], "curve": [], "index": 100.0, "equity": cfg["start_capital"],
-            "last_day": None, "fees": 0.0, "taxes": 0.0, "dividends": 0.0,
-            "tax": {"year": None, "gains": 0.0, "carry": 0.0, "div": 0.0, "booked": 0.0}}
+            "last_day": None, "fees": 0.0, "slip": 0.0, "taxes": 0.0, "dividends": 0.0,
+            "tax": {"year": None, "stock": 0.0, "stock_carry": 0.0, "other": 0.0, "other_carry": 0.0,
+                    "booked": 0.0}}
 
 
 def _tax_year(st, day):
+    """Verluste wandern ins neue Jahr: Aktienverluste getrennt von allen anderen."""
     t = st["tax"]
     if t["year"] != day[:4]:
         if t["year"] is not None:
-            t["carry"] = min(0.0, t["gains"] + t["carry"])  # Aktienverluste wandern ins neue Jahr
-        t.update(year=day[:4], gains=0.0, div=0.0, booked=0.0)
+            stock = t["stock"] + t["stock_carry"]
+            t["stock_carry"] = min(0.0, stock)
+            t["other_carry"] = min(0.0, t["other"] + t["other_carry"] + max(0.0, stock))
+        t.update(year=day[:4], stock=0.0, other=0.0, booked=0.0)
 
 
-def _due(st, cfg, extra=0.0):
-    """Steuer des laufenden Jahres. Aktienverluste mindern nur Aktiengewinne, keine Dividenden."""
+def _due(st, cfg, stock=0.0, other=0.0):
+    """Steuer des laufenden Jahres. Aktienverluste mindern nur Aktiengewinne."""
     t = st["tax"]
-    base = max(0.0, t["gains"] + extra + t["carry"]) + t["div"]
+    base = max(0.0, t["stock"] + stock + t["stock_carry"]) + t["other"] + other + t["other_carry"]
     return max(0.0, base - cfg["allowance"]) * TAX
 
 
@@ -99,50 +113,106 @@ def _book_tax(st, cfg):
     st["tax"]["booked"] = due
     st["cash"] -= diff
     st["taxes"] += diff
+    return diff
 
 
-def after_tax(st, cfg, share=1.0):
-    """Was übrig bliebe, wenn heute alles verkauft würde."""
-    gain = st["equity"] - st["cash"] - sum(p["cost"] for p in st["pos"].values())
-    return st["equity"] - (_due(st, cfg, gain * share) - st["tax"]["booked"])
+def after_tax(st, cfg, etf):
+    """Was übrig bliebe, wenn heute alles verkauft würde, nach Gebühren und Steuern."""
+    stock = other = cost = 0.0
+    for t, p in st["pos"].items():
+        c = cfg["fee"] + worth(p) * cfg["etf_spread" if t == etf else "spread"] / 100
+        gain = worth(p) - c - p["cost"]
+        cost += c
+        if t == etf:
+            other += gain * ETF_SHARE
+        else:
+            stock += gain
+    return st["equity"] - cost - (_due(st, cfg, stock, other) - st["tax"]["booked"])
 
 
-def _execute(st, cfg, mkt, i):
-    day, left, slip = mkt.dates[i], [], cfg["spread"] / 100
-    for o in sorted(st["orders"], key=lambda o: o["side"] == "buy"):
-        j = mkt.col.get(o["t"])
-        px = mkt.open[i, j] if j is not None and np.isfinite(mkt.raw[i, j]) else np.nan
-        sell = o["side"] == "sell"
-        blocked = not sell and (min(o["eur"], st["cash"]) < MIN_ORDER or
-                                (o["t"] not in st["pos"] and len(st["pos"]) >= cfg["positions"]))
-        if not (np.isfinite(px) and px > 0) or blocked:
+def _price(mkt, i, t):
+    j = mkt.col.get(t)
+    px = mkt.open[i, j] if j is not None and np.isfinite(mkt.raw[i, j]) else np.nan
+    return float(px) if np.isfinite(px) and px > 0 else None
+
+
+def _sell(st, cfg, day, o, px, etf):
+    p = st["pos"][o["t"]]
+    slip = cfg["etf_spread" if o["t"] == etf else "spread"] / 100
+    qty, cost = p["qty"] * o["part"], p["cost"] * o["part"]
+    net = qty * px * (1 - slip) - cfg["fee"]
+    gain = net - cost
+    st["cash"] += net
+    p["qty"] -= qty
+    p["cost"] -= cost
+    if o["part"] >= 1:
+        del st["pos"][o["t"]]
+    if o["t"] == etf:
+        st["tax"]["other"] += gain * ETF_SHARE
+    else:
+        st["tax"]["stock"] += gain
+    tax = _book_tax(st, cfg)
+    _log(st, cfg, day, o, qty, px * (1 - slip), qty * px * slip,
+         {"gain": gain, "pct": gain / cost * 100, "tax": tax, "since": p["since"], "div": p.get("div", 0.0)})
+
+
+def _buy(st, cfg, day, o, px, etf, eur):
+    slip = cfg["etf_spread" if o["t"] == etf else "spread"] / 100
+    price = px * (1 + slip)
+    qty = (eur - cfg["fee"]) / price
+    st["cash"] -= eur
+    p = st["pos"].setdefault(o["t"], {"qty": 0.0, "cost": 0.0, "since": day})
+    p["qty"] += qty
+    p["cost"] += eur
+    if o.get("idea"):
+        p["idea"] = o["idea"]
+        p["review"] = _months(day, REVIEW_MONTHS)
+    _log(st, cfg, day, o, qty, price, qty * px * slip, {"gain": None})
+
+
+def _log(st, cfg, day, o, qty, price, slip, more):
+    st["fees"] += cfg["fee"]
+    st["slip"] += slip
+    st["trades"].append({"day": day, "t": o["t"], "side": o["side"], "qty": float(qty), "price": float(price),
+                         "fee": cfg["fee"], "slip": float(slip), "why": o["why"], "idea": o.get("idea"), **more})
+
+
+def _months(day, n):
+    return (pd.Timestamp(day) + pd.DateOffset(months=n)).strftime("%Y-%m-%d")
+
+
+def _execute(st, cfg, mkt, i, etf):
+    day, left = mkt.dates[i], []
+    for o in sorted(st["orders"], key=lambda o: (o["side"] == "buy", o["t"] == etf)):
+        if o.get("from", "") > day:
+            left.append(o)
+            continue
+        px, sell = _price(mkt, i, o["t"]), o["side"] == "sell"
+        if sell and o["t"] not in st["pos"]:
+            continue
+        ready = px is not None
+        if ready and not sell:
+            if o.get("fund"):       # Kaufpreis kommt aus dem geparkten ETF
+                need, park = o["eur"] - st["cash"], _price(mkt, i, etf)
+                if need > 0 and etf in st["pos"]:
+                    if park is None:
+                        ready = False
+                    else:
+                        val = st["pos"][etf]["qty"] * park * (1 - cfg["etf_spread"] / 100)
+                        part = min(1.0, (need + cfg["fee"]) / val)
+                        _sell(st, cfg, day, {"t": etf, "side": "sell", "part": part, "idea": o.get("idea"),
+                                             "why": "Geld für neue Idee"}, park, etf)
+            elif o["t"] not in st["pos"] and o["t"] != etf and len(st["pos"]) >= cfg["positions"]:
+                ready = False
+            ready = ready and min(o["eur"], st["cash"]) >= MIN_ORDER
+        if not ready:
             o["age"] = o.get("age", 0) + 1
             if sell or o["age"] < ORDER_DAYS:
                 left.append(o)
-            continue
-        if sell:
-            p = st["pos"].get(o["t"])
-            if not p:
-                continue
-            qty, price, cost = p["qty"] * o["part"], px * (1 - slip), p["cost"] * o["part"]
-            gain = qty * price - cfg["fee"] - cost
-            st["cash"] += qty * price - cfg["fee"]
-            p["qty"] -= qty
-            p["cost"] -= cost
-            if o["part"] >= 1:
-                del st["pos"][o["t"]]
-            st["tax"]["gains"] += gain
-            _book_tax(st, cfg)
+        elif sell:
+            _sell(st, cfg, day, o, px, etf)
         else:
-            amount, price, gain = min(o["eur"], st["cash"]), px * (1 + slip), None
-            qty = (amount - cfg["fee"]) / price
-            st["cash"] -= amount
-            p = st["pos"].setdefault(o["t"], {"qty": 0.0, "cost": 0.0, "since": day})
-            p["qty"] += qty
-            p["cost"] += amount
-        st["fees"] += cfg["fee"]
-        st["trades"].append({"day": day, "t": o["t"], "side": o["side"], "qty": float(qty),
-                             "price": float(price), "gain": gain, "why": o["why"]})
+            _buy(st, cfg, day, o, px, etf, min(o["eur"], st["cash"]))
     st["orders"] = left
 
 
@@ -150,8 +220,8 @@ def worth(p):
     return p["qty"] * p.get("last", p["cost"] / p["qty"])
 
 
-def step(st, cfg, mkt, i, paused=False, etf=None):
-    """Verarbeitet genau einen Börsentag. Mit `etf` wird jede Einzahlung in den ETF gesteckt."""
+def step(st, cfg, mkt, i, etf, park=False, paused=False):
+    """Verarbeitet genau einen Börsentag. Mit `park` liegt freies Geld im ETF."""
     day, prev = mkt.dates[i], st["last_day"]
     _tax_year(st, day)
     flow = cfg["monthly"] if prev and prev[:7] != day[:7] else 0.0
@@ -163,11 +233,12 @@ def step(st, cfg, mkt, i, paused=False, etf=None):
         if d > 0:
             st["cash"] += d
             st["dividends"] += d
-            st["tax"]["div"] += d
+            p["div"] = p.get("div", 0.0) + d
+            st["tax"]["other"] += d
             _book_tax(st, cfg)
     if paused:
         st["orders"] = []
-    _execute(st, cfg, mkt, i)
+    _execute(st, cfg, mkt, i, etf)
     for t, p in st["pos"].items():
         j = mkt.col.get(t)
         if j is not None and np.isfinite(mkt.close[i, j]):
@@ -176,14 +247,9 @@ def step(st, cfg, mkt, i, paused=False, etf=None):
     st["equity"] = float(st["cash"] + sum(worth(p) for p in st["pos"].values()))
     if before > 0:
         st["index"] = float(st["index"] * (st["equity"] - flow) / before)
-    if not paused:
-        waiting = {o["t"] for o in st["orders"]}
-        if etf and st["cash"] >= MIN_ORDER and etf not in waiting:
-            st["orders"].append({"t": etf, "side": "buy", "eur": st["cash"], "why": "ETF kaufen und halten"})
-        elif cfg["stop_loss"] and not etf:
-            for t, p in st["pos"].items():
-                if worth(p) < p["cost"] * (1 - cfg["stop_loss"] / 100) and t not in waiting:
-                    st["orders"].append({"t": t, "side": "sell", "part": 1.0, "why": "Stop-Loss erreicht"})
+    if park and not paused and st["cash"] >= (MIN_PARK if st["pos"] else MIN_ORDER) \
+            and not any(o["side"] == "buy" for o in st["orders"]):
+        st["orders"].append({"t": etf, "side": "buy", "eur": st["cash"], "why": "Freies Geld im ETF parken"})
     st["curve"].append([day, round(st["index"], 4), round(st["equity"], 2)])
     st["last_day"] = day
 
@@ -238,17 +304,47 @@ def select(st, cfg, rank, sector, profit):
     return len(drop)
 
 
-def select_random(st, cfg, tradable, sells, seed):
-    """Vergleichsdepot: gleich viele Wechsel wie die Trend-Regel, aber gewürfelt."""
-    rng = random.Random(seed)
-    held = sorted(st["pos"])
-    drop = {t: "Nicht mehr handelbar" for t in held if t not in tradable}
-    rest = [t for t in held if t not in drop]
-    for t in rng.sample(rest, min(len(rest), max(0, sells - len(drop)))):
-        drop[t] = "Zufall"
-    free = cfg["positions"] - (len(held) - len(drop))
-    pool = [t for t in tradable if t not in st["pos"]]
-    _rebalance(st, cfg, drop, [(t, "Zufall") for t in rng.sample(pool, min(free, len(pool)))])
+def ideas_value(st, etf):
+    """Wert aller Einzelaktien samt schon geplanter Käufe."""
+    return sum(worth(p) for t, p in st["pos"].items() if t != etf) + \
+        sum(o["eur"] for o in st["orders"] if o["side"] == "buy" and o["t"] != etf)
+
+
+def plan_buy(st, cfg, etf, t, share, idea, why, first):
+    """Kauf nach einer These. Gibt den Betrag zurück oder 0, wenn die Obergrenze erreicht ist."""
+    room = st["equity"] * cfg["ideas_max"] / 100 - ideas_value(st, etf)
+    eur = min(st["equity"] * share / 100, room)
+    if eur < st["equity"] * 0.05:
+        return 0.0
+    st["orders"].append({"t": t, "side": "buy", "eur": float(eur), "why": why, "idea": idea,
+                         "fund": True, "from": first})
+    return float(eur)
+
+
+def plan_sell(st, idea, why, first=""):
+    """Verkauft die Aktie zu einer Idee. Ein noch nicht ausgeführter Kauf wird gestrichen."""
+    st["orders"] = [o for o in st["orders"] if not (o["side"] == "buy" and o.get("idea") == idea)]
+    waiting = {o["t"] for o in st["orders"] if o["side"] == "sell"}
+    for t, p in st["pos"].items():
+        if p.get("idea") == idea and t not in waiting:
+            st["orders"].append({"t": t, "side": "sell", "part": 1.0, "why": why, "idea": idea, "from": first})
+            return True
+    return False
+
+
+def exits(st, cfg, day):
+    """Notbremse und überfällige Prüfungen: [(Idee, Grund)]"""
+    out = []
+    for p in st["pos"].values():
+        if not p.get("idea"):
+            continue
+        loss = (worth(p) / p["cost"] - 1) * 100
+        late = (pd.Timestamp(p["review"]) + pd.Timedelta(days=REVIEW_GRACE)).strftime("%Y-%m-%d")
+        if loss <= -cfg["stop"]:
+            out.append((p["idea"], f"Notbremse: {-loss:.1f} % Verlust seit dem Kauf".replace(".", ",")))
+        elif day >= late:
+            out.append((p["idea"], "Die These wurde bei der Halbjahresprüfung nicht bestätigt"))
+    return out
 
 
 def apply_splits(st, splits):

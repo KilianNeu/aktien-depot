@@ -1,6 +1,8 @@
 # Aktien-Übungsdepot für Home Assistant
 
-Wählt zweimal im Jahr 20 Aktien aus rund 1.500 Werten aus Europa und den USA und handelt sie mit Spielgeld. Ein ETF-Depot und ein Zufalls-Depot laufen zum Vergleich mit. Es gibt keine Verbindung zu einem Broker.
+Handelt mit Spielgeld nach geprüften Ideen: Freies Geld liegt im ETF. Eine KI sucht an Börsentagen nach Ereignissen und analysiert Firmen, die davon profitieren könnten. Gekauft wird nur bei einer klaren These. Es gibt keine Verbindung zu einem Broker.
+
+Zum Vergleich laufen drei weitere Depots mit: nur ETF, zufällige Aktien zur selben Zeit und eine einfache Trend-Regel.
 
 ## Einrichten
 
@@ -15,16 +17,24 @@ Neue Versionen zeigt Home Assistant unter **Einstellungen** als Update an.
 
 ## Ablauf
 
-- **Täglich nach 22:30 Uhr:** Kurse der eigenen Aktien laden, geplante Orders ausführen, Depot bewerten.
-- **Einmal pro Woche:** Rangliste aller Aktien erneuern, nur zum Anschauen.
-- **Im Januar und Juli:** neue Auswahl. Der erste Kauf ist gleich nach der Installation, die nächste Auswahl frühestens 60 Tage später.
+- **Werktags morgens:** Die KI trägt ihre Analyse in das Tagebuch auf dem Zweig `ideen` ein. Was sie dabei beachtet, steht in `AUFTRAG.md`.
+- **Alle 10 Minuten:** Die App holt neue Einträge ab, prüft sie und plant Orders für die nächste Eröffnung.
+- **Täglich nach 22:30 Uhr:** Kurse laden, Orders ausführen, Depot bewerten, Notbremse prüfen.
+
+## Feste Grenzen in der App
+
+- 10 % oder 20 % des Depots pro Idee, alle Ideen zusammen höchstens 40 %
+- Ein Kauf braucht zwei Quellen und eine vollständige Analyse
+- Verkauf bei 25 % Verlust oder wenn eine These nach 6 Monaten nicht bestätigt wird
+- Jede Order kostet 1 € und den Kursabstand: 0,2 % bei Aktien, 0,05 % beim ETF
 
 ## Gut zu wissen
 
-- Kurse und Gewinne kommen von Yahoo Finance. Die Quelle ist inoffiziell, nur für private Nutzung gedacht und kann ausfallen. Dann wird nicht gehandelt, verpasste Tage werden nachgeholt.
-- Alle Beträge sind in Euro umgerechnet.
-- Steuern sind geschätzt: ohne Kirchensteuer, ausländische Quellensteuer und die Vorabpauschale beim ETF.
-- Die Aktienliste steht in `aktien.csv` (Stand Dezember 2026). Nach einer Änderung die App neu bauen.
+- Kurse kommen von Yahoo Finance. Die Quelle ist inoffiziell, nur für private Nutzung gedacht und kann ausfallen. Verpasste Tage werden nachgeholt.
+- Steuern sind geschätzt: ohne Kirchensteuer, ausländische Quellensteuer und Vorabpauschale.
+- Alle Käufe, Verkäufe und Analysen lassen sich im Reiter „Tagebuch“ als Tabelle laden.
+- Bei einem Update von Version 1 oder 2 beginnt das Depot neu. Der alte Stand bleibt als Datei erhalten.
+- Dieses Projekt ist keine Anlageberatung.
 
 ## Ohne Home Assistant testen
 

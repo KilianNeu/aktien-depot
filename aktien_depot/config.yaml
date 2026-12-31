@@ -1,7 +1,7 @@
 name: Aktien-Übungsdepot
-version: "2.0.0"
+version: "3.0.0"
 slug: aktien_depot
-description: Handelt 1.500 Aktien aus Europa und den USA nach festen Regeln, nur mit Spielgeld
+description: Handelt nach geprüften Ideen und parkt freies Geld im ETF, nur mit Spielgeld
 arch:
   - aarch64
   - amd64
