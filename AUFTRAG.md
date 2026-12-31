@@ -4,7 +4,7 @@ Ziel: Ereignisse finden, von denen eine einzelne Firma stark und länger als ein
 
 ## Ablauf
 
-1. `pip install --break-system-packages -q -r aktien_depot/requirements.txt`, dann den Zweig `ideen` in einen eigenen Ordner holen: `git fetch origin ideen && git worktree add ../ideen origin/ideen -B ideen`.
+1. `pip install --break-system-packages -q -r aktien_depot/requirements.txt`, dann den Zweig `ideen` in einen eigenen Ordner holen: `git fetch origin +refs/heads/ideen:refs/remotes/origin/ideen && git worktree add -B ideen ../ideen origin/ideen`.
 2. `python werkzeug/signale.py ../ideen/tagebuch.json` zeigt starke Kursreaktionen und offene Ideen. War seit dem letzten Lauf kein Börsentag, nur den Lauf eintragen und aufhören.
 3. Nachrichten suchen: Weltlage, Gesetze, Zölle, Rohstoffe, Geschäftszahlen, Großaufträge, Zulassungen. Höchstens 20 Websuchen und Seitenabrufe im ganzen Lauf.
 4. Offene Ideen prüfen: Ist „widerlegt_wenn“ eingetreten? Ist das Ereignis erledigt? Dann `verkauf`. Steht eine Halbjahresprüfung an, `halten` oder `verkauf` mit Begründung. Normale Schwankungen sind kein Verkaufsgrund.
