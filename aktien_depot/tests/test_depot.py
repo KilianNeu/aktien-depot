@@ -3,7 +3,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import json
 import numpy as np, pandas as pd, pytest
 from datetime import datetime
-import app as A, data, engine as E, ideen as I
+import app as A, data, engine as E, ideen as I, waechter as W
 
 CFG = {**E.DEFAULTS, "spread": 0, "allowance": 0}
 N = [t for t in data.universe() if t != data.ETF][:60]
@@ -116,7 +116,7 @@ def web(tmp_path, monkeypatch):
         @classmethod
         def now(cls, tz=None): return datetime.fromisoformat(clock["d"] + "T08:20") + pd.Timedelta(days=1)
     monkeypatch.setattr(A, "datetime", Now); monkeypatch.setattr(A, "read_journal", lambda: json.loads(json.dumps(book)))
-    monkeypatch.setattr(A, "DATA_DIR", str(tmp_path)); monkeypatch.setattr(data, "fetch", fetch)
+    monkeypatch.setattr(A, "berlin", lambda: Now.now().replace(tzinfo=None)); monkeypatch.setattr(A, "DATA_DIR", str(tmp_path)); monkeypatch.setattr(data, "fetch", fetch)
     monkeypatch.setattr(A, "UNI", {t: data.universe()[t] for t in N + [X]})
     monkeypatch.setattr(data, "makes_profit", lambda t: True); monkeypatch.setattr(data, "last_complete_day", lambda: pd.Timestamp(clock["d"]))
     A.box.update(d=None, scan=None, loaded_for=None, tried=0., note="", idea_note="", detail={}); A.load()
@@ -165,3 +165,34 @@ def test_split_zaehlt_nur_einmal(web, monkeypatch):
 def test_tabelle_ohne_formeln(web):
     go, c, book = web; go("2026-11-04"); book["eintraege"].append(eintrag(urteil="nein", these="=HYPERLINK(1) boese Formel")); go()
     x = c.get("/api/tagebuch.csv").get_data(as_text=True); assert ";'=HYPERLINK" in x and ";';" not in x
+
+def test_waechter_nachrichten():
+    t0 = datetime(2026, 11, 2, 8); st = W.new_state(t0); P = ["a", "b", "c", "d", "e", "f"]
+    f = lambda h, *it: [k for k, _ in W.news_events(st, [(p, t) for p, t in it], t0 + pd.Timedelta(hours=h))]
+    assert not f(0, *[(p, "Zölle belasten Stahl") for p in P])                      # lernt noch
+    assert not f(60, *[(p, "Neue Zölle geplant") for p in P])                       # Thema ist schon bekannt
+    assert not f(61, *[(p, "Kanalsperre trifft Reeder") for p in P[:4]])            # zu wenige Medien
+    assert len(f(62, *[(p, "Kanalsperre trifft Reeder") for p in P])) == 1          # ein Thema, nicht drei
+    assert not f(90, *[(p, "Kanalsperre dauert an") for p in P])
+
+def test_waechter_maerkte_und_limits():
+    ix = pd.bdate_range(end="2026-11-02", periods=80); r = np.tile([.01, -.01], 40); c = pd.DataFrame({"X": 100 * np.cumprod(1 + r), "Y": 100 * np.cumprod(1 + r)}, ix)
+    c.iloc[-1, 0] = c.iloc[-2, 0] * 1.06; e = W.market_events(c, {"X": "Öl", "Y": "Gold"}); assert [k for k, _ in e] == ["markt:X"] and "+6,0 %" in e[0][1]
+    now = datetime(2026, 11, 2, 10); st = W.new_state(now); go = lambda h, k: W.due(st, [(k, "Text " + k)], now + pd.Timedelta(hours=h))
+    def log(h): st["events"].append({"zeit": (now + pd.Timedelta(hours=h)).isoformat(), "text": "", "gestartet": True, "hinweis": ""})
+    assert go(0, "a"); log(0); assert go(3, "a") is None and go(1, "b") is None and go(3, "b"); log(3); assert go(8, "c") is None and go(24, "c") and go(24, "a") is None and go(80, "a")
+
+def test_waechter_startet_claude_und_verraet_nichts(web, monkeypatch, tmp_path):
+    go, c, book = web; go("2026-11-04"); h = {"X-Depot": "1"}; sent = []
+    assert c.get("/api/status").json["watch"]["connected"] is False
+    assert not c.post("/api/waechter/test", json={}, headers=h).json["ok"]; assert c.post("/api/waechter/test", json={}, headers=h).status_code == 400
+    A.box["watch"]["events"] = []; (tmp_path / "options.json").write_text(json.dumps({"claude_adresse": "https://api.anthropic.com/v1/claude_code/routines/trig_abc123/fire", "claude_schluessel": "geheim123"}))
+    class R:
+        def __enter__(s): return s
+        def __exit__(s, *a): pass
+        def read(s, n=0): return b"{}"
+    monkeypatch.setattr(W.urllib.request, "urlopen", lambda r, timeout: sent.append(r) or R())
+    monkeypatch.setattr(W, "headlines", lambda: []); monkeypatch.setattr(W, "news_events", lambda *a: [("news:x", "Großes Ereignis")]); monkeypatch.setattr(A, "markets", lambda: (pd.DataFrame(), {}))
+    A.watch(); A.watch(); assert len(sent) == 1 and json.loads(sent[0].data) == {"text": "Großes Ereignis"} and sent[0].headers["Authorization"] == "Bearer geheim123"
+    x = c.get("/api/status"); assert x.json["watch"]["events"][0]["gestartet"] and "geheim" not in x.get_data(as_text=True)
+    assert not W.fire("https://boese.de/v1/claude_code/routines/trig_abc123/fire", "geheim123", "x")[0] and len(sent) == 1

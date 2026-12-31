@@ -1,5 +1,5 @@
 name: Aktien-Übungsdepot
-version: "3.0.0"
+version: "3.1.0"
 slug: aktien_depot
 description: Handelt nach geprüften Ideen und parkt freies Geld im ETF, nur mit Spielgeld
 arch:
@@ -13,3 +13,9 @@ ingress_port: 8099
 panel_icon: mdi:chart-line
 panel_title: Aktien-Depot
 watchdog: http://[HOST]:[PORT:8099]/health
+options:
+  claude_adresse: ""
+  claude_schluessel: ""
+schema:
+  claude_adresse: str?
+  claude_schluessel: password?

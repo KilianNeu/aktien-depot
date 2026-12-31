@@ -17,6 +17,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 import data
 import engine
 import ideen
+import waechter
 
 DATA_DIR = os.environ.get("DATA_DIR", os.path.join(data.HERE, "daten"))
 INGRESS = os.environ.get("INGRESS") == "1"      # läuft hinter Home Assistant
@@ -27,6 +28,7 @@ PARK = ("ideen", "etf", "zufall")
 TAGEBUCH = os.environ.get(
     "TAGEBUCH", "https://raw.githubusercontent.com/KilianNeu/aktien-depot/ideen/tagebuch.json")
 POLL = 600
+WATCH = 1800
 UNI = data.universe()
 
 log = logging.getLogger("depot")
@@ -35,7 +37,8 @@ app.config["MAX_CONTENT_LENGTH"] = 20_000
 lock = threading.RLock()         # schützt box["d"]
 refresh_lock = threading.Lock()  # höchstens ein Kursabruf gleichzeitig
 box = {"d": None, "scan": None, "missing": [], "note": "", "busy": "Startet …", "ok": False,
-       "loaded_for": None, "tried": 0.0, "detail": {}, "polled": 0.0, "idea_note": ""}
+       "loaded_for": None, "tried": 0.0, "detail": {}, "polled": 0.0, "idea_note": "",
+       "watch": None, "watch_lock": threading.Lock()}
 
 
 def path(name):
@@ -73,6 +76,10 @@ def load():
     if os.path.exists(path("scan.json")):
         with open(path("scan.json"), encoding="utf-8") as f:
             box["scan"] = json.load(f)
+    box["watch"] = waechter.new_state(berlin())
+    if os.path.exists(path("waechter.json")):
+        with open(path("waechter.json"), encoding="utf-8") as f:
+            box["watch"] = json.load(f)
 
 
 def needed(d):
@@ -274,6 +281,64 @@ def poll(force=False):
         refresh_lock.release()
 
 
+def berlin():
+    return datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None, microsecond=0)
+
+
+def secrets():
+    """Adresse und Schlüssel aus den App-Einstellungen in Home Assistant. Gehen nie an die Oberfläche."""
+    try:
+        with open(path("options.json"), encoding="utf-8") as f:
+            o = json.load(f)
+        return str(o.get("claude_adresse") or "").strip(), str(o.get("claude_schluessel") or "").strip()
+    except (OSError, ValueError):
+        return "", ""
+
+
+def markets():
+    """Tageskurse der beobachteten Märkte und der eigenen Aktien samt laufendem Tag."""
+    import yfinance as yf
+    names = {**waechter.MARKETS, **{t: f"Deine Aktie {UNI[t]['name']}" for t in box["d"]["depots"]["ideen"]["pos"]
+                                    if t in UNI and t != data.ETF}}
+    raw = yf.download(list(names), period="6mo", auto_adjust=False, progress=False, threads=4)["Close"]
+    raw.index = pd.to_datetime(raw.index).tz_localize(None).normalize()
+    return raw[raw.index <= pd.Timestamp(berlin().date())], names
+
+
+def start_analysis(st, text, now):
+    ok, why = waechter.fire(*secrets(), text)
+    st["events"] = (st["events"] + [{"zeit": now.isoformat(), "text": text, "gestartet": ok, "hinweis": why}])[-100:]
+    return ok, why
+
+
+def watch():
+    """Ein Durchgang des Wächters: Schlagzeilen immer, Märkte nur werktags zur Handelszeit."""
+    now = berlin()
+    with box["watch_lock"]:
+        st = json.loads(json.dumps(box["watch"]))
+        events = waechter.news_events(st, waechter.headlines(), now)
+        if now.weekday() < 5 and 9 <= now.hour < 22:
+            close, names = markets()
+            if len(close) and close.index[-1] == pd.Timestamp(now.date()):
+                events += waechter.market_events(close, names)
+        st["checked"] = now.isoformat()
+        text = None if box["d"]["paused"] else waechter.due(st, events, now)
+        if text:
+            log.info("Wächter: %s", text)
+            start_analysis(st, text, now)
+        write("waechter.json", st)
+        box["watch"] = st
+
+
+def watcher():
+    while True:
+        try:
+            watch()
+        except Exception as e:
+            log.warning("Wächter: %s", e)
+        time.sleep(WATCH)
+
+
 def worker():
     while True:
         refresh()
@@ -340,6 +405,8 @@ def status():
                    pos=pos, comp=comp, orders=[book_value(d, o) for o in st["orders"]],
                    trades=[{**book_value(d, x), "n": n} for n, x in enumerate(st["trades"])][-300:][::-1],
                    journal=[{**j, **(info(j["aktie"]) if j.get("aktie") else {})} for j in d["journal"][-300:][::-1]],
+                   watch={"connected": all(secrets()), "checked": box["watch"]["checked"],
+                          "events": box["watch"]["events"][-30:][::-1]},
                    runs=d["runs"][::-1], next_select=d["next_select"], scan_day=(scan or {}).get("day"),
                    days=[c[0] for c in st["curve"]],
                    lines={k: [c[1] for c in s["curve"]] for k, s in d["depots"].items()})
@@ -451,6 +518,23 @@ def reset():
     return r
 
 
+@app.post("/api/waechter/test")
+def test_watch():
+    if not box["watch_lock"].acquire(timeout=90):
+        raise ValueError("Der Wächter arbeitet gerade, bitte gleich noch einmal versuchen")
+    try:
+        now, st = berlin(), json.loads(json.dumps(box["watch"]))
+        if any(now - datetime.fromisoformat(e["zeit"]) < pd.Timedelta(minutes=5) for e in st["events"]):
+            raise ValueError("Bitte fünf Minuten warten")
+        ok, why = start_analysis(st, "TESTLAUF: Nur die Verbindung prüfen. Nichts suchen und nichts analysieren, "
+                                     "nur einen Lauf „Verbindung zum Wächter klappt“ eintragen.", now)
+        write("waechter.json", st)
+        box["watch"] = st
+    finally:
+        box["watch_lock"].release()
+    return jsonify(ok=ok, note=why)
+
+
 @app.post("/api/refresh")
 def do_refresh():
     if time.time() - box["tried"] < 60:     # Yahoo nicht mit Anfragen überhäufen
@@ -464,6 +548,7 @@ if __name__ == "__main__":
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)
     load()
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=watcher, daemon=True).start()
     from waitress import serve
     # Ohne Home Assistant nur auf diesem Rechner erreichbar, da es keinen eigenen Login gibt
     host, port = ("0.0.0.0" if INGRESS else "127.0.0.1"), int(os.environ.get("PORT", "8099"))

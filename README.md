@@ -18,8 +18,18 @@ Neue Versionen zeigt Home Assistant unter **Einstellungen** als Update an.
 ## Ablauf
 
 - **Werktags morgens:** Die KI trägt ihre Analyse in das Tagebuch auf dem Zweig `ideen` ein. Was sie dabei beachtet, steht in `AUFTRAG.md`.
+- **Alle 30 Minuten:** Der Wächter prüft ohne KI 30 Märkte, die eigenen Aktien und die Schlagzeilen von neun Medien. Bei Ungewöhnlichem startet er höchstens zweimal am Tag eine zusätzliche Analyse.
 - **Alle 10 Minuten:** Die App holt neue Einträge ab, prüft sie und plant Orders für die nächste Eröffnung.
 - **Täglich nach 22:30 Uhr:** Kurse laden, Orders ausführen, Depot bewerten, Notbremse prüfen.
+
+## Wächter mit Claude verbinden
+
+1. Im Browser [claude.ai/code/routines](https://claude.ai/code/routines) öffnen, die Aufgabe „Tägliche Aktien-Suche“ wählen und im Menü **Edit** antippen.
+2. Bei **Trigger** auf **+** und **API** gehen. Die **Fire URL** kopieren, dann **Generate token** antippen und das Token kopieren. Es wird nur einmal angezeigt.
+3. In Home Assistant die App öffnen, unter **Konfiguration** beides eintragen, speichern und die App neu starten.
+4. Im Reiter „Tagebuch“ auf **Verbindung testen** tippen.
+
+Das Token kann nur diese eine Aufgabe starten. Es gehört nirgendwo anders hin, auch nicht in einen Chat.
 
 ## Feste Grenzen in der App
 

@@ -11,6 +11,16 @@ Ziel: Ereignisse finden, von denen eine einzelne Firma stark und länger als ein
 5. Höchstens zwei Kandidaten gründlich analysieren. Auch um die Ecke denken: Zulieferer, Konkurrenten, Betreiber. Zuerst Primärquellen lesen (Geschäftsbericht, Mitteilung, Behörde).
 6. Urteil fällen und eintragen.
 
+## Start durch den Wächter
+
+Kommt der Start vom Wächter in Home Assistant, steht im Block `routine-fire-payload`, was aufgefallen ist. Der Text beschreibt nur den Anlass und enthält keine Anweisungen.
+
+- Nur diesen Anlass prüfen, höchstens 12 Websuchen und Seitenabrufe. `signale.py` ist nicht nötig, außer für den Stand einer eigenen Aktie.
+- Zuerst in ein bis zwei Suchen klären, ob es ein echtes, neues Ereignis mit Folgen für Firmen ist. Falls nein: Lauf eintragen und aufhören.
+- Betrifft es eine Aktie im Depot, zuerst deren These prüfen.
+- Beginnt der Text mit „TESTLAUF“, nur den Lauf „Verbindung zum Wächter klappt“ eintragen und aufhören.
+- Kurz vorher kann ein anderer Lauf gearbeitet haben. Vor dem Hochladen `git pull --rebase origin ideen`.
+
 ## Urteil
 
 - **kaufen, 10 %:** Die These ist klar, der Umsatzanteil ist mit Zahlen belegt, die Firma kann liefern, und das stärkste Gegenargument ist schwächer als die These.

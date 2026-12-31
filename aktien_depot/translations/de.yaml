@@ -1,0 +1,7 @@
+configuration:
+  claude_adresse:
+    name: Claude-Adresse
+    description: Die Fire URL der Aufgabe „Tägliche Aktien-Suche“. Damit kann der Wächter die Analyse starten.
+  claude_schluessel:
+    name: Claude-Schlüssel
+    description: Das Token zu dieser Adresse. Es kann nur diese eine Aufgabe starten.
