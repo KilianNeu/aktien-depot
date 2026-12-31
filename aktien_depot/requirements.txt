@@ -1,0 +1,5 @@
+flask>=3,<4
+waitress>=3,<4
+yfinance>=1.9,<2
+pandas>=2.2,<4
+numpy>=2,<3

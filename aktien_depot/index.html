@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Aktien-Übungsdepot</title>
+<style>
+:root{color-scheme:light;--bg:#f4f5f7;--card:#fff;--ink:#191919;--mut:#666;--line:#e3e4e8;--s1:#257de0;--s2:#f47230;--s3:#00b894;--up:#006c10;--down:#b92526;--btn:#1b64be;--soft:#e9f1fb}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101112;--card:#191919;--ink:#efefef;--mut:#9c9c9c;--line:#303133;--s1:#338ced;--s2:#e76624;--s3:#00a888;--up:#0aac23;--down:#eb6263;--soft:#1b2735}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:14px 14px 48px}
+h1{font-size:18px;margin:0}h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:16px 0 6px;color:var(--mut);font-weight:500}p{margin:0}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+nav{display:flex;margin:12px 0 14px;border-bottom:1px solid var(--line)}
+nav button{flex:1;border:0;background:none;color:var(--mut);padding:12px 1px;font:inherit;font-size:14.5px;border-bottom:3px solid transparent;cursor:pointer}
+nav button[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--s1)}
+.card{background:var(--card);border-radius:12px;padding:16px;margin-bottom:14px;min-width:0}
+.grid{display:grid;gap:0 14px}@media(min-width:820px){.grid{grid-template-columns:3fr 2fr;align-items:start}nav button{flex:0 0 auto;padding:12px 20px}}
+.big{font-size:34px;font-weight:650;line-height:1.15}.up{color:var(--up)}.down{color:var(--down)}.mut{color:var(--mut);font-size:14px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:6px 14px;margin:0}.kv dd{margin:0;text-align:right}.kv dt{color:var(--mut)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border:0;border-top:1px solid var(--line);width:100%;background:none;color:inherit;font:inherit;text-align:left}
+button.row{cursor:pointer}@media(hover:hover){button.row:hover{background:var(--soft)}}.row.f{border-top:0}.row>div:first-child{min-width:0;overflow-wrap:anywhere}.row>div:last-child{text-align:right;white-space:nowrap}
+.btn{font:inherit;padding:10px 15px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.btn.main{background:var(--btn);color:#fff;border-color:var(--btn)}.btn.warn{color:var(--down);border-color:var(--down)}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.seg{display:flex;gap:6px;margin-bottom:10px}.seg button{font:inherit;font-size:14px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--mut);cursor:pointer}.seg [aria-pressed=true]{background:var(--soft);color:var(--ink);border-color:var(--s1)}
+.note{border:1px solid var(--s2);border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:15px}.note.i{border-color:var(--s1)}
+label.s{display:grid;grid-template-columns:1fr 112px;gap:2px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}label.s small{color:var(--mut);grid-column:1}
+input,select{font:inherit;padding:10px;border:1px solid var(--mut);border-radius:8px;background:var(--bg);color:var(--ink);min-width:0}
+label.s input{width:100%;text-align:right;grid-row:1/span 2;grid-column:2}
+.find{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}.find input{grid-column:1/-1}@media(min-width:820px){.find{grid-template-columns:2fr 1fr 1fr}.find input{grid-column:auto}}
+.leg{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;margin-bottom:6px}i.k{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.plot{position:relative;touch-action:pan-y}svg{display:block;width:100%}svg text{fill:var(--mut);font-size:12px}
+.tip{position:absolute;top:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13px;pointer-events:none;white-space:nowrap}
+.bar{display:grid;grid-template-columns:128px 1fr 44px;gap:8px;align-items:center;font-size:14px;margin:7px 0}.bar b{display:block;height:12px;background:var(--s1);border-radius:0 4px 4px 0}.bar span:last-child{text-align:right}
+table{width:100%;border-collapse:collapse;font-size:14px}td:not(:first-child){white-space:nowrap}th,td{padding:8px 4px;text-align:right;border-top:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:500;border:0}
+details{margin-top:10px;font-size:14px}summary{color:var(--mut);cursor:pointer;padding:4px 0}.scroll{max-height:260px;overflow:auto}
+dialog{border:0;border-radius:14px;background:var(--card);color:var(--ink);padding:18px;width:min(720px,calc(100vw - 20px));max-height:92vh;overflow:auto}dialog::backdrop{background:rgba(0,0,0,.5)}
+.x{border:0;background:none;color:var(--mut);font-size:15px;cursor:pointer;padding:8px}
+:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+</style></head><body><main>
+<header><h1>Aktien-Übungsdepot</h1><span class="mut">Nur Spielgeld</span></header>
+<nav role="tablist"><button role="tab" data-t="depot">Depot</button><button role="tab" data-t="aktien">Aktien</button><button role="tab" data-t="orders">Orders</button><button role="tab" data-t="vergleich">Vergleich</button><button role="tab" data-t="regeln">Regeln</button></nav>
+<div id="notes"></div><div id="view">Lädt …</div></main><dialog id="dlg" aria-label="Aktie im Detail"></dialog>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const nf=d=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d});
+const eur=(v,d=2)=>nf(d).format(v)+' €',pct=v=>(v>0?'+':'')+nf(1).format(v)+' %',sgn=v=>(v>0?'+':'')+eur(v);
+const day=s=>s?s.split('-').reverse().join('.'):'–',cls=v=>v>0?'up':v<0?'down':'';
+const S={trend:['Dein Depot','--s1'],etf:['ETF MSCI World','--s2'],zufall:['Zufalls-Depot','--s3'],price:['Kurs','--s1'],avg:['200-Tage-Schnitt','--s2']};
+let st,tab='depot',range=0,draft=null,all=null,flt={q:'',r:'',s:'',n:40};
+async function api(p,body){const r=await fetch('api/'+p,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Depot':'1'},body:JSON.stringify(body)});
+ const j=await r.json().catch(()=>({error:'Der Server antwortet nicht richtig'}));if(!r.ok)throw Error(j.error||'Fehler '+r.status);return j}
+async function load(){try{const n=await api('status');if(all&&n.scan_day!=st?.scan_day)all=null;st=n;render()}catch(e){fail(e)}}
+function fail(e){$('#notes').innerHTML=`<div class="note" role="alert">${esc(e.message)}</div>`}
+const row=(o,l,r,i)=>`<button class="row${i?'':' f'}" data-s="${esc(o.t)}"><div>${l}</div><div>${r}</div></button>`;
+function chart(id,days,lines,f){const ks=Object.keys(lines);
+ return `<div class="leg">${ks.map(k=>`<span><i class="k" style="background:var(${S[k][1]})"></i>${S[k][0]}</span>`).join('')}</div><div class="plot" id="${id}"></div>
+ <details><summary>Werte als Tabelle</summary><div class="scroll"><table><tr><th>Tag</th>${ks.map(k=>`<th>${S[k][0]}</th>`).join('')}</tr>${days.map((d,i)=>i%Math.ceil(days.length/40)&&i<days.length-1?'':`<tr><td>${day(d)}</td>${ks.map(k=>`<td>${lines[k][i]==null?'–':f(lines[k][i])}</td>`).join('')}</tr>`).join('')}</table></div></details>`}
+function draw(id,days,lines,f,zero,marks=[]){const el=$('#'+id);if(!el||days.length<2)return;const W=el.clientWidth,H=W>560?280:220,L=58,B=22,T=8,ks=Object.keys(lines);
+ const a=ks.flatMap(k=>lines[k]).filter(v=>v!=null);let lo=Math.min(...a),hi=Math.max(...a);if(zero){lo=Math.min(0,lo);hi=Math.max(0,hi)}if(hi-lo<1e-6*Math.abs(hi)||hi==lo){hi+=1;lo-=1}
+ const raw=(hi-lo)/4,p=10**Math.floor(Math.log10(raw)),stp=[1,2,5,10].map(m=>m*p).find(v=>v>=raw);lo=Math.floor(lo/stp)*stp;hi=Math.ceil(hi/stp)*stp;
+ const n=days.length,x=i=>L+(W-L-8)*i/(n-1),y=v=>T+(H-T-B)*(hi-v)/(hi-lo),dec=Math.max(0,-Math.floor(Math.log10(stp)));let g='';
+ for(let k=0;lo+k*stp<=hi+stp/9;k++){const v=lo+k*stp||0;g+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${nf(dec).format(v)} ${zero?'%':'€'}</text>`}
+ g+=`<text x="${L}" y="${H-4}">${day(days[0])}</text><text x="${W}" y="${H-4}" text-anchor="end">${day(days[n-1])}</text>`;
+ for(const k of [...ks].reverse())g+=`<polyline fill="none" stroke="var(${S[k][1]})" stroke-width="2" stroke-linejoin="round" points="${lines[k].map((v,i)=>v==null?'':x(i).toFixed(1)+','+y(v).toFixed(1)).join(' ')}"/>`;
+ for(const m of marks){const i=days.findIndex(d=>d>=m.day);if(i>=0)g+=`<circle cx="${x(i)}" cy="${y(lines[ks[0]][i])}" r="6" fill="var(${m.side=='buy'?'--up':'--down'})" stroke="var(--card)" stroke-width="2"/>`}
+ el.innerHTML=`<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Verlauf als Linie">${g}<line class="c" y1="${T}" y2="${H-B}" stroke="var(--mut)" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+ const tip=el.querySelector('.tip'),cr=el.querySelector('.c');
+ el.onpointermove=el.onpointerdown=e=>{const i=Math.max(0,Math.min(n-1,Math.round((e.clientX-el.getBoundingClientRect().left-L)/(W-L-8)*(n-1))));
+  cr.setAttribute('x1',x(i));cr.setAttribute('x2',x(i));cr.setAttribute('visibility','visible');tip.hidden=false;const m=marks.filter(m=>m.day==days[i]);
+  tip.innerHTML=`<b>${day(days[i])}</b><br>`+ks.filter(k=>lines[k][i]!=null).map(k=>`<i class="k" style="background:var(${S[k][1]})"></i>${S[k][0]}: ${f(lines[k][i])}`).join('<br>')+m.map(m=>'<br>'+(m.side=='buy'?'Gekauft':'Verkauft')).join('');
+  const w=tip.offsetWidth;tip.style.left=Math.max(0,x(i)>W/2?x(i)-w-10:Math.min(x(i)+10,W-w))+'px'};
+ el.onpointerleave=()=>{tip.hidden=true;cr.setAttribute('visibility','hidden')}}
+function cut(){const n=st.days.length,k=range?Math.max(0,n-range):0,o={};for(const l of['trend','etf','zufall'])o[l]=st.lines[l].slice(k).map(v=>(v/st.lines[l][k]-1)*100);return[st.days.slice(k),o]}
+function curve(){if(st.days.length<2)return'<p class="mut">Die Kurve erscheint nach dem zweiten Börsentag.</p>';const[d,l]=cut();
+ return `<div class="seg">${[[63,'3 Monate'],[252,'1 Jahr'],[0,'Alles']].map(([v,t])=>`<button data-r="${v}" aria-pressed="${range==v}">${t}</button>`).join('')}</div>`+chart('c1',d,l,pct)}
+function bars(key){const m={},sum=st.pos.reduce((a,p)=>a+p.value,0);for(const p of st.pos)m[p[key]]=(m[p[key]]||0)+p.value;
+ return Object.entries(m).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="bar"><span>${esc(k)}</span><span><b style="width:${100*v/Math.max(...Object.values(m))}%"></b></span><span>${nf(0).format(100*v/sum)} %</span></div>`).join('')}
+function list(){if(!all)return'<p class="mut">Lädt …</p>';const q=flt.q.toLowerCase(),r=all.rows.filter(x=>(!q||(x.name+' '+x.t).toLowerCase().includes(q))&&(!flt.r||x.region==flt.r)&&(!flt.s||x.sector==flt.s));
+ return `<p class="mut">${nf(0).format(r.length)} Aktien, sortiert nach Trend. Stand ${day(all.day)}</p>`+r.slice(0,flt.n).map((x,i)=>row(x,`${x.place?x.place+'. ':''}${esc(x.name)}${x.held?' <span class="up">● im Depot</span>':''}<div class="mut">${esc(x.region)}, ${esc(x.sector)}</div>`,`${eur(x.price)}<div class="${x.mom==null?'mut':cls(x.mom)}">${x.mom==null?'–':pct(x.mom)}</div>`,i)).join('')+(r.length>flt.n?'<div class="btns"><button class="btn" data-a="more">Mehr anzeigen</button></div>':'')}
+const V={
+depot(){const g=st.equity-st.paid_in;return `<div class="grid"><div><section class="card"><div class="mut">Depotwert${st.day?' am '+day(st.day):''}</div><div class="big">${eur(st.equity)}</div>
+ <div class="${cls(g)}">${sgn(g)} gegenüber deiner Einzahlung</div></section>
+ <section class="card"><h2>Entwicklung</h2>${curve()}</section>
+ <section class="card"><h2>Aktien im Depot (${st.pos.length})</h2>${st.pos.map((p,i)=>row(p,`${esc(p.name)}<div class="mut">${esc(p.region)}, ${p.place?'Platz '+p.place:'kein Aufwärtstrend'}</div>`,`${eur(p.value)}<div class="${cls(p.gain)}">${pct(p.pct)}</div>`,i)).join('')||`<p class="mut">${st.orders.length?'Noch nichts gekauft. '+st.orders.length+' Käufe sind geplant, siehe „Orders“.':'Noch nichts gekauft.'}</p>`}</section></div>
+ <div>${st.pos.length?`<section class="card"><h2>Verteilung</h2><h3 style="margin-top:0">Region</h3>${bars('region')}<h3>Branche</h3>${bars('sector')}</section>`:''}
+ <section class="card"><h2>Geld</h2><dl class="kv"><dt>Bargeld</dt><dd>${eur(st.cash)}</dd><dt>Eingezahlt</dt><dd>${eur(st.paid_in)}</dd><dt>Dividenden</dt><dd>${eur(st.dividends)}</dd><dt>Gebühren</dt><dd>${eur(st.fees)}</dd><dt>Steuern (geschätzt)</dt><dd>${eur(st.taxes)}</dd></dl></section>
+ <section class="card"><h2>Steuerung</h2><p class="mut">Nächste Auswahl: ab ${day(st.next_select)}</p><div class="btns">${st.paused?'<button class="btn main" data-a="resume">Handel fortsetzen</button>':'<button class="btn warn" data-a="pause">Handel anhalten</button>'}<button class="btn" data-a="refresh">Kurse jetzt laden</button></div></section></div></div>`},
+aktien(){const o=(v,l)=>`<option value="">${l}</option>`+[...new Set((all?.rows||[]).map(x=>x[v]))].sort().map(s=>`<option ${flt[v=='region'?'r':'s']==s?'selected':''}>${esc(s)}</option>`).join('');
+ return `<section class="card"><h2>Alle Aktien</h2><div class="find"><input id="q" type="search" placeholder="Name oder Kürzel suchen" aria-label="Suchen" value="${esc(flt.q)}"><select id="fr" aria-label="Region">${o('region','Alle Regionen')}</select><select id="fs" aria-label="Branche">${o('sector','Alle Branchen')}</select></div><div id="list">${list()}</div></section>`},
+orders(){return `<div class="grid"><section class="card"><h2>Geplant für den nächsten Börsentag (${st.orders.length})</h2>${st.orders.map((o,i)=>row(o,`${o.side=='buy'?'Kaufen':'Verkaufen'}: ${esc(o.name)}<div class="mut">${esc(o.why)}</div>`,o.side=='buy'?eur(o.eur,0):o.part>=1?'alles':nf(0).format(o.part*100)+' %',i)).join('')||`<p class="mut">Nichts geplant. Die nächste Auswahl kommt ab ${day(st.next_select)}.</p>`}</section>
+ <section class="card"><h2>Ausgeführt</h2>${st.trades.map((t,i)=>row(t,`${t.side=='buy'?'Kauf':'Verkauf'}: ${esc(t.name)}<div class="mut">${day(t.day)}, ${esc(t.why)}</div>`,`${eur(t.qty*t.price)}${t.gain==null?'':`<div class="${cls(t.gain)}">${sgn(t.gain)}</div>`}`,i)).join('')||'<p class="mut">Noch keine Trades.</p>'}</section></div>`},
+vergleich(){const c=st.comp,ks=['trend','etf','zufall'];return `<section class="card"><h2>Lohnt sich die Regel?</h2>${curve()}</section>
+ <section class="card"><table><tr><th></th>${ks.map(k=>`<th>${S[k][0]}</th>`).join('')}</tr>${[['Wert heute',k=>eur(c[k].equity,0)],['Nach Verkauf und Steuern',k=>eur(c[k].net,0)],['Entwicklung',k=>pct(c[k].perf)],['Größter Rückgang',k=>pct(c[k].low)],['Orders',k=>c[k].count],['Gebühren',k=>eur(c[k].fees,0)]].map(([l,f])=>`<tr><td>${l}</td>${ks.map(k=>`<td>${f(k)}</td>`).join('')}</tr>`).join('')}</table></section>
+ <section class="card"><h2>So liest du das</h2><p>Der ETF ist der Maßstab. Schlägt dein Depot ihn nach Verkauf und Steuern über mehrere Jahre nicht, lohnt sich der Aufwand nicht. Das Zufalls-Depot kauft gewürfelte Aktien zur selben Zeit. Ist es ähnlich gut, war es Glück.</p></section>`},
+regeln(){const c=draft||st.cfg,f=(k,l,h,s=1)=>`<label class="s"><span>${l}</span><small>${h}</small><input name="${k}" type="number" inputmode="decimal" step="${s}" min="${st.limits[k][0]}" max="${st.limits[k][1]}" value="${c[k]}" required></label>`;
+ return `<div class="grid"><section class="card"><h2>So handelt das Programm</h2><ol style="margin:0;padding-left:20px"><li>Es sortiert 1.500 Aktien aus Europa und den USA nach ihrem Trend der letzten 12 Monate, ohne den letzten Monat.</li><li>Aktien im Abwärtstrend, Firmen mit Verlust und Übernahmekandidaten fallen weg.</li><li>Es kauft die besten, höchstens ein Viertel aus einer Branche.</li><li>Im Januar und Juli wird neu ausgewählt. Verkauft wird nur, was klar zurückgefallen ist.</li></ol></section>
+ <form class="card" id="f"><h2>Einstellungen</h2>${f('positions','Anzahl Aktien','Mehr Aktien streuen das Risiko')}${f('keep_rank','Verkaufen ab Platz','Höher bedeutet weniger Trades')}${f('stop_loss','Stop-Loss (%)','Verkauf bei diesem Verlust, 0 = aus')}
+ ${f('monthly','Einzahlung im Monat (€)','Zusätzliches Spielgeld')}${f('fee','Gebühr je Order (€)','Bei Kauf und Verkauf','any')}${f('spread','Kursnachteil (%)','Abstand zwischen Kauf- und Verkaufskurs','any')}${f('allowance','Sparerpauschbetrag (€)','Steuerfrei pro Jahr')}${f('start_capital','Startkapital (€)','Gilt erst nach einem Neustart')}
+ <div class="btns"><button class="btn main">Speichern</button><button type="button" class="btn warn" data-a="reset">Depot neu starten</button></div></form></div>`}};
+function render(){document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t==tab));const n=[];
+ if(st.note)n.push(st.note);if(st.paused)n.push('Der Handel ist angehalten. Es wird nichts gekauft oder verkauft.');if(st.missing.length)n.push('Keine Kurse für: '+st.missing.join(', '));
+ $('#notes').innerHTML=(st.busy?`<div class="note i" role="status">${esc(st.busy)}</div>`:'')+n.map(t=>`<div class="note">${esc(t)}</div>`).join('');
+ if(tab=='aktien'&&$('#q')&&all)$('#list').innerHTML=list();else $('#view').innerHTML=V[tab]();
+ if($('#c1')){const[d,l]=cut();draw('c1',d,l,pct,true)}
+ if(tab=='aktien'&&!all&&st.scan_day)api('stocks').then(a=>{all=a;$('#view').innerHTML='';render()}).catch(fail)}
+async function detail(t){const D=$('#dlg');D.innerHTML='<p>Lädt …</p>';if(!D.open)D.showModal();try{const s=await api('stock/'+encodeURIComponent(t)),p=st.pos.find(p=>p.t==t);
+ D.innerHTML=`<header><h2 style="margin:0">${esc(s.name)}</h2><button class="x" data-a="close">Schließen</button></header><p class="mut">${esc(s.t)}, ${esc(s.region)}, ${esc(s.sector)}</p>
+ <div class="big" style="font-size:26px;margin:8px 0 2px">${eur(s.price.at(-1))}</div><p style="margin-bottom:12px"><b>${s.held?'Warum im Depot?':'Warum nicht im Depot?'}</b> ${esc(s.why)}</p>${chart('c2',s.days,{price:s.price,avg:s.avg},v=>eur(v))}
+ <dl class="kv" style="margin-top:14px"><dt>Platz im Trend</dt><dd>${s.place||'keiner'}</dd><dt>Trend 12 Monate</dt><dd class="${cls(s.mom)}">${s.mom==null?'–':pct(s.mom)}</dd><dt>Macht Gewinn</dt><dd>${s.profit==null?'unbekannt':s.profit?'ja':'nein'}</dd>${p?`<dt>Dein Bestand</dt><dd>${nf(3).format(p.qty)} Stück, ${eur(p.value)}</dd><dt>Gewinn seit ${day(p.since)}</dt><dd class="${cls(p.gain)}">${sgn(p.gain)} (${pct(p.pct)})</dd>`:''}</dl>`;
+ draw('c2',s.days,{price:s.price,avg:s.avg},v=>eur(v),false,s.trades)}catch(e){D.innerHTML=`<p>${esc(e.message)}</p><div class="btns"><button class="btn" data-a="close">Schließen</button></div>`}}
+const form=()=>Object.fromEntries([...new FormData($('#f'))].map(([k,v])=>[k,+v]));
+document.addEventListener('input',e=>{if(e.target.form?.id=='f')draft={...st.cfg,...form()};if(['q','fr','fs'].includes(e.target.id)){flt={q:$('#q').value.trim(),r:$('#fr').value,s:$('#fs').value,n:40};$('#list').innerHTML=list()}});
+document.addEventListener('submit',async e=>{e.preventDefault();try{await api('settings',form());draft=null;await load();$('#f .main').textContent='Gespeichert'}catch(x){fail(x);scrollTo(0,0)}});
+document.addEventListener('click',async e=>{if(e.target.id=='dlg')return $('#dlg').close();const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.s)return detail(b.dataset.s);if(b.dataset.r){range=+b.dataset.r;return render()}
+ if(b.dataset.t){tab=b.dataset.t;$('#view').innerHTML='';if(st)render();return scrollTo(0,0)}const a=b.dataset.a;if(!a)return;
+ try{if(a=='close')$('#dlg').close();if(a=='more'){flt.n+=60;$('#list').innerHTML=list()}
+ if(a=='pause'||a=='resume'){await api('pause',{on:a=='pause'});await load()}if(a=='refresh'){await api('refresh',{});b.textContent='Wird geladen …'}
+ if(a=='reset'&&$('#f').reportValidity()&&confirm('Depot neu starten? Alle Aktien und Trades werden auf null gesetzt.')){await api('reset',form());draft=null;tab='depot';await load()}}catch(x){fail(x)}});
+let rw,lw=innerWidth;addEventListener('resize',()=>{if(innerWidth==lw)return;lw=innerWidth;clearTimeout(rw);rw=setTimeout(()=>{if(st&&tab!='regeln'&&tab!='aktien')render()},150)});
+setInterval(()=>{if(tab!='regeln'&&!document.hidden&&!$('#dlg').open&&!document.querySelector('details[open]'))load()},st?.busy?5000:15000);load();
+</script></body></html>
