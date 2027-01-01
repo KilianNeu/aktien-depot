@@ -36,7 +36,11 @@
     }
    ],
    "urteil": "beobachten",
-   "ausloeser": "Die Quartalszahlen um den 21. Januar: Freeport müsste den Zollvorteil und die Menge für 2027 mit Zahlen bestätigen, und der Preisabstand müsste bis dahin halten. Auch ein Rückgang der Aktie in Richtung des Kurses vor dem Sprung wäre ein Anlass für eine neue Prüfung."
+   "ausloeser": "Die Quartalszahlen um den 21. Januar: Freeport müsste den Zollvorteil und die Menge für 2027 mit Zahlen bestätigen, und der Preisabstand müsste bis dahin halten. Auch ein Rückgang der Aktie in Richtung des Kurses vor dem Sprung wäre ein Anlass für eine neue Prüfung.",
+   "wecker": {
+    "kurs_unter": 51.0,
+    "termin": "2027-01-22"
+   }
   },
   {
    "art": "analyse",
