@@ -1,5 +1,69 @@
 {
- "eintraege": [],
+ "eintraege": [
+  {
+   "art": "analyse",
+   "id": "20270101-0814-FCX-analyse",
+   "datum": "2027-01-01",
+   "aktie": "FCX",
+   "ereignis": "Die USA erheben ab 1. Januar 2027 einen Zoll von 15 % auf raffiniertes Kupfer, ab 2028 sind es 30 %. Die Anordnung wurde am 30. Dezember bekannt.",
+   "these": "Freeport fördert und schmilzt viel Kupfer in den USA, zahlt dort den Zoll nicht und verkauft es zum höheren amerikanischen Preis.",
+   "umsatz": "Rund 1,3 von 3,0 Milliarden Pfund Kupfer sollen 2026 aus US-Verkäufen kommen, also gut 40 % der Menge. Eigene Rechnung: Der Preisabstand zu London von etwa 900 Dollar je Tonne brächte rund 0,5 Milliarden Dollar mehr Gewinn vor Steuern, Zinsen und Abschreibungen im Jahr. Schlägt der Zoll von 15 % voll durch, wäre es rund 1 Milliarde.",
+   "lieferfaehigkeit": "Die US-Menge wächst bisher kaum: 333 Millionen Pfund im dritten Quartal nach 339 im Vorjahr. Mehr Menge soll vor allem aus der Mine Grasberg in Indonesien kommen. Sie lief zuletzt mit 67 % und soll bis Ende 2027 fast voll laufen, dieses Kupfer hat vom US-Zoll aber keinen direkten Vorteil.",
+   "zahlen": "In neun Monaten 2026 verdiente Freeport 3,0 Milliarden Dollar bei 20,8 Milliarden Umsatz. Die Nettoschulden lagen Ende September bei 1,8 Milliarden Dollar, mit den Schulden für die Schmelze in Indonesien bei 5,1 Milliarden. Vor dem Kurssprung kostete die Aktie laut Yahoo Finance rund das 12-Fache des erwarteten Gewinns.",
+   "eingepreist": "Die Aktie stieg am 31. Dezember um rund 12,5 %. Eigene Rechnung: Das sind etwa 9 Milliarden Dollar mehr Börsenwert, also rund das 9-Fache des vollen jährlichen Zollvorteils vor Steuern. Der Zoll selbst scheint damit weitgehend im Kurs zu stecken, obwohl die Aktie noch gut 20 % unter ihrem Hoch liegt.",
+   "gegenargument": "In den USA liegen schon mehr als 800.000 Tonnen Kupfer in den Börsenlagern, und für 2027 wird weltweit ein Überschuss erwartet. Das kann den Preisaufschlag drücken. Außerdem kann die Regierung den Zoll für Länder mit Handelsabkommen aussetzen.",
+   "widerlegt_wenn": "Der Zoll wird zurückgenommen oder für wichtige Lieferländer wie Chile ausgesetzt. Oder der Preisabstand zwischen New York und London fällt dauerhaft unter etwa 300 Dollar je Tonne.",
+   "quellen": [
+    {
+     "titel": "Weißes Haus: Anordnung zum Kupferzoll",
+     "url": "https://www.whitehouse.gov/presidential-actions/2026/12/further-strengthening-actions-taken-to-adjust-imports-of-copper-into-the-united-states/"
+    },
+    {
+     "titel": "Freeport: Ergebnisse drittes Quartal 2026 (SEC)",
+     "url": "https://www.sec.gov/Archives/edgar/data/0000831259/000083125926000045/a3q2026exhibit991.htm"
+    },
+    {
+     "titel": "Yahoo Finance: Zoll und Kupferpreise, Lager, Überschuss",
+     "url": "https://finance.yahoo.com/markets/commodities/articles/trump-tariff-flipped-copper-whole-123728989.html"
+    },
+    {
+     "titel": "The Inference: Kurssprung und Termin der Zahlen",
+     "url": "https://theinference.org/article/trump-signs-15-refined-copper-tariff-freeport-jumps-14-overnight"
+    },
+    {
+     "titel": "Motley Fool: Börsentag 31. Dezember",
+     "url": "https://www.fool.com/coverage/stock-market-today/2026/12/31/stock-market-today-dec-31-dow-s-and-p-500-and-nasdaq-tumble-as-oil-surges-and-copper-tariffs-shake-wall-street-on-2026-s-final-trading-day/"
+    }
+   ],
+   "urteil": "beobachten",
+   "ausloeser": "Die Quartalszahlen um den 21. Januar: Freeport müsste den Zollvorteil und die Menge für 2027 mit Zahlen bestätigen, und der Preisabstand müsste bis dahin halten. Auch ein Rückgang der Aktie in Richtung des Kurses vor dem Sprung wäre ein Anlass für eine neue Prüfung."
+  },
+  {
+   "art": "analyse",
+   "id": "20270101-0814-NDA.DE-analyse",
+   "datum": "2027-01-01",
+   "aktie": "NDA.DE",
+   "ereignis": "Der neue US-Zoll auf raffiniertes Kupfer gilt ab 1. Januar 2027. Aurubis betreibt ein neues Recyclingwerk in Richmond in den USA.",
+   "these": "Das US-Werk könnte zollfrei im Land verkaufen und so vom höheren amerikanischen Kupferpreis profitieren.",
+   "umsatz": "Der direkte Anteil ist klein: Nur rund 1 % der Produkte gehen laut einem Bericht in die USA. Richmond soll im laufenden Geschäftsjahr noch Verlust machen.",
+   "lieferfaehigkeit": "Richmond kann jetzt nicht viel mehr liefern. Teile des Ofens müssen umgebaut werden, der Hochlauf soll erst in der zweiten Jahreshälfte 2028 geschafft sein.",
+   "zahlen": "Für 2026/27 erwartet Aurubis 430 bis 530 Millionen Euro Gewinn vor Steuern nach 516 Millionen im Vorjahr. Analysten hatten im Schnitt 564 Millionen erwartet. Die aktuellen Schulden wurden nicht geprüft.",
+   "eingepreist": "Die Aktie schloss am 30. Dezember bei rund 120 Euro und hat sich seit dem Hoch im Sommer fast halbiert. Auf den Zoll konnte sie noch nicht reagieren, der nächste Handelstag ist der 4. Januar.",
+   "gegenargument": "Das einzige Werk, das vom Zoll profitieren könnte, läuft noch nicht richtig. Dazu belastet 2027 eine große Wartung in Hamburg den Gewinn.",
+   "widerlegt_wenn": "Die Ablehnung wäre falsch, wenn Richmond deutlich früher als geplant voll läuft oder Aurubis wegen des Zolls die Prognose anhebt.",
+   "quellen": [
+    {
+     "titel": "finanzen.net: Gewinnwarnung Aurubis",
+     "url": "https://www.finanzen.net/nachricht/aktien/gewinnwarnung-aurubis-aktie-sackt-kraeftig-ab-kupferproduzent-warnt-vor-auswirkungen-aus-laengerem-hochlauf-des-us-werks-16083453"
+    },
+    {
+     "titel": "aktiencheck.de: Aurubis und der US-Kupferzoll",
+     "url": "https://aktiencheck.de/artikel/aurubis-aktie-us-kupferzoll-europa-schmelzen"
+    }
+   ],
+   "urteil": "nein"
+  }
+ ],
  "laeufe": [
   {
    "zeit": "2026-12-31 19:37",
@@ -8,6 +72,10 @@
   {
    "zeit": "2026-12-31 20:15",
    "text": "Verbindung zum Wächter klappt"
+  },
+  {
+   "zeit": "2027-01-01 08:14",
+   "text": "Wichtigstes Ereignis ist der neue US-Zoll auf raffiniertes Kupfer ab 1. Januar 2027. Freeport-McMoRan profitiert klar, aber der Kurssprung vom 31. Dezember nimmt den Zollvorteil weitgehend vorweg, deshalb nur beobachten. Aurubis wurde verworfen, weil das US-Werk erst 2028 voll laufen soll. Der Ölpreis stieg wegen Sorgen um Iran um rund 6 bis 7 %, das ist bisher kein dauerhaftes Ereignis für eine einzelne Firma. Es gibt keine offenen Käufe, gekauft wurde nichts."
   }
  ]
 }
