@@ -1,6 +1,6 @@
 """Prüft die Einträge der täglichen Analyse und entscheidet, was das Depot damit macht."""
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 import engine
@@ -12,8 +12,34 @@ URTEILE = ("kaufen", "beobachten", "nein")
 OPEN = {"Europa": (9, 0), "USA": (15, 30)}
 
 
-def check(e, uni, etf):
-    """Gibt den bereinigten Eintrag zurück oder wirft ValueError mit einer verständlichen Meldung."""
+def alarm(w, day):
+    """Prüft die Marken einer Beobachtung: Kurs in der Währung der Börse oder ein Termin."""
+    if not isinstance(w, dict) or not set(w) & {"kurs_unter", "kurs_ueber", "termin"}:
+        raise ValueError("wecker braucht kurs_unter, kurs_ueber oder termin")
+    out = {}
+    for k in ("kurs_unter", "kurs_ueber"):
+        if k in w:
+            if isinstance(w[k], bool) or not isinstance(w[k], (int, float)) or not 0 < w[k] < 1e7:
+                raise ValueError(f"wecker: {k} muss eine Zahl über 0 sein")
+            out[k] = float(w[k])
+    if "termin" in w:
+        t = datetime.strptime(str(w["termin"]), "%Y-%m-%d")
+        if not 0 < (t - datetime.fromisoformat(day[:10])).days <= 370:
+            raise ValueError("wecker: termin muss in den nächsten 12 Monaten liegen")
+        out["termin"] = t.strftime("%Y-%m-%d")
+    return out
+
+
+def watches(journal, today):
+    """Aktive Beobachtungen: nur das neueste Urteil je Aktie zählt, höchstens ein Jahr lang."""
+    old = (datetime.fromisoformat(today) - timedelta(days=370)).strftime("%Y-%m-%d")
+    last = {j["aktie"]: j for j in journal if j.get("art") in TEXTS}
+    return [j for j in last.values() if j.get("urteil") == "beobachten" and j.get("wecker") and j["datum"] >= old]
+
+
+def check(e, uni, etf, new=False):
+    """Gibt den bereinigten Eintrag zurück oder wirft ValueError mit einer verständlichen Meldung.
+    new: strenger beim Eintragen. Ältere Einträge ohne Chance und Wecker bleiben lesbar."""
     if not isinstance(e, dict) or e.get("art") not in TEXTS:
         raise ValueError("art muss analyse, verkauf oder halten sein")
     out = {"art": e["art"]}
@@ -36,6 +62,10 @@ def check(e, uni, etf):
         if e.get("urteil") not in URTEILE:
             raise ValueError("urteil muss kaufen, beobachten oder nein sein")
         out["urteil"] = e["urteil"]
+        if new or "chance" in e:
+            if type(e.get("chance")) is not int or not 5 <= e["chance"] <= 95:
+                raise ValueError("chance muss eine ganze Zahl von 5 bis 95 sein")
+            out["chance"] = e["chance"]
         if e["urteil"] == "kaufen":
             if e.get("anteil") not in (10, 20):
                 raise ValueError("anteil muss 10 oder 20 sein")
@@ -46,7 +76,17 @@ def check(e, uni, etf):
             if len(str(e.get("ausloeser") or "")) < 10:
                 raise ValueError("ausloeser fehlt: worauf warten wir?")
             out["ausloeser"] = str(e["ausloeser"])[:500]
+            if new or "wecker" in e:
+                out["wecker"] = alarm(e.get("wecker"), out["datum"])
     return out
+
+
+def stamp(text):
+    """Ist das eine lesbare Zeitangabe?"""
+    try:
+        return bool(datetime.fromisoformat(text))
+    except ValueError:
+        return False
 
 
 def first_open(now, region):

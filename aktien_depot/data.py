@@ -42,20 +42,20 @@ def _download(tickers, start):
     return pd.concat(parts, axis=1).sort_index()
 
 
-def fetch(tickers, start, uni):
+def fetch(tickers, start, uni, may_miss=0.15):
     """Kurse in Euro ab `start` für die genannten Aktien."""
     cur = sorted({uni[t]["waehrung"].upper() for t in tickers} - {"EUR"})
     fx = [f"EUR{c}=X" for c in cur]
-    return prepare(_download(sorted(tickers) + fx, start), sorted(tickers), uni, last_complete_day())
+    return prepare(_download(sorted(tickers) + fx, start), sorted(tickers), uni, last_complete_day(), may_miss)
 
 
-def prepare(raw, tickers, uni, last_day):
+def prepare(raw, tickers, uni, last_day, may_miss=0.15):
     raw = raw[raw.index <= last_day]
     field = lambda f: raw[f].reindex(columns=tickers) if f in raw else pd.DataFrame(np.nan, raw.index, tickers)
     close, open_, vol = field("Close"), field("Open"), field("Volume")
     close = close.where((close > 0) & (vol > 0))    # Feiertage füllt Yahoo teils mit altem Kurs auf
     missing = [t for t in tickers if close[t].notna().sum() == 0]
-    if len(missing) > 0.15 * len(tickers):
+    if len(missing) > may_miss * len(tickers):
         raise RuntimeError(f"{len(missing)} von {len(tickers)} Kursen fehlen, es wird nicht gehandelt")
     rate = pd.DataFrame(1.0, raw.index, tickers)
     for t in tickers:

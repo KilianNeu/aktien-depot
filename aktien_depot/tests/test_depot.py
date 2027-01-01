@@ -3,7 +3,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import json
 import numpy as np, pandas as pd, pytest
 from datetime import datetime
-import app as A, data, engine as E, ideen as I, waechter as W
+import app as A, data, engine as E, ideen as I, melden as L, messen as M, waechter as W
 
 CFG = {**E.DEFAULTS, "spread": 0, "allowance": 0}
 N = [t for t in data.universe() if t != data.ETF][:60]
@@ -110,7 +110,7 @@ def test_erste_moegliche_eroeffnung():
 @pytest.fixture
 def web(tmp_path, monkeypatch):
     p = fake(names=N + [X]); clock = {"d": "2026-11-04"}; book = {"eintraege": [], "laeufe": []}
-    def fetch(tickers, start, uni):
+    def fetch(tickers, start, uni, may_miss=0):
         return {k: (v.loc[start:clock["d"], list(tickers)] if isinstance(v, pd.DataFrame) else v) for k, v in p.items()}
     class Now(datetime):
         @classmethod
@@ -178,9 +178,70 @@ def test_waechter_nachrichten():
 def test_waechter_maerkte_und_limits():
     ix = pd.bdate_range(end="2026-11-02", periods=80); r = np.tile([.01, -.01], 40); c = pd.DataFrame({"X": 100 * np.cumprod(1 + r), "Y": 100 * np.cumprod(1 + r)}, ix)
     c.iloc[-1, 0] = c.iloc[-2, 0] * 1.06; e = W.market_events(c, {"X": "Öl", "Y": "Gold"}); assert [k for k, _ in e] == ["markt:X"] and "+6,0 %" in e[0][1]
-    now = datetime(2026, 11, 2, 10); st = W.new_state(now); go = lambda h, k: W.due(st, [(k, "Text " + k)], now + pd.Timedelta(hours=h))
-    def log(h): st["events"].append({"zeit": (now + pd.Timedelta(hours=h)).isoformat(), "text": "", "gestartet": True, "hinweis": ""})
-    assert go(0, "a"); log(0); assert go(3, "a") is None and go(1, "b") is None and go(3, "b"); log(3); assert go(8, "c") is None and go(24, "c") and go(24, "a") is None and go(80, "a")
+    now = datetime(2026, 11, 2, 10); st = W.new_state(now); at = lambda h: now + pd.Timedelta(hours=h)
+    def go(h, *ks, ok=True):
+        W.queue(st, [(k, "Text " + k) for k in ks], at(h)); keys, text = W.ready(st, at(h))
+        if keys: W.settle(st, keys, ok, at(h)); st["events"].append({"zeit": at(h).isoformat(), "text": text, "gestartet": ok, "hinweis": ""})
+        return keys
+    assert go(0, "a") == ["a"] and not go(1, "a", "b") and go(3) == ["b"] and not go(8, "c") and go(23) == ["c"]      # Wartendes geht nicht verloren
+    assert not go(30, "a") and go(80, "a") == ["a"]
+
+def test_fehlgeschlagener_start_wird_wiederholt():
+    now = datetime(2026, 11, 2, 10); st = W.new_state(now); at = lambda h: now + pd.Timedelta(hours=h)
+    W.queue(st, [("markt:HG=F", "Kupfer")], at(0)); k, _ = W.ready(st, at(0)); W.settle(st, k, False, at(0))
+    assert not W.ready(st, at(.5))[0] and W.ready(st, at(1))[0] == ["markt:HG=F"] and not st["muted"]
+    assert W.queue(st, [], at(25)) == ["Kupfer"] and not st["waiting"]
+
+def test_wecker():
+    w = [{"id": "x", "aktie": "FCX", "name": "Freeport", "ausloeser": "Zahlen", "wecker": {"kurs_unter": 51.0, "termin": "2027-01-22"}}]
+    f = lambda p, d, done=(): [k for k, _ in W.wake_events(w, p, done, d)]
+    assert not f({"FCX": 56.3}, "2027-01-21") and f({"FCX": 50.9}, "2027-01-21") == ["wecker:x:unter"] and f({}, "2027-01-25") == ["wecker:x:termin"]
+    assert not f({"FCX": 50.9}, "2027-01-21", {"wecker:x:unter": ""})
+    now = datetime(2027, 1, 22, 9); st = W.new_state(now); ev = W.wake_events(w, {}, {}, "2027-01-22")
+    W.queue(st, [("news:y", "Y")] + ev, now); k, t = W.ready(st, now); assert k[0] == "wecker:x:termin"; W.settle(st, k, True, now)
+    W.queue(st, W.wake_events(w, {}, st["woken"], "2027-02-22"), now + pd.Timedelta(days=31)); assert not st["waiting"]
+    b = eintrag(urteil="beobachten", ausloeser="Die Quartalszahlen", chance=50, wecker={"termin": "2027-01-22"}); c = lambda **k: I.check({**b, **k}, data.universe(), X, new=True); c()
+    for bad in (dict(chance=None), dict(chance=50.5), dict(chance=99), dict(chance=True), dict(wecker=None), dict(wecker={}), dict(wecker={"termin": "2026-11-05"}), dict(wecker={"termin": "bald"}), dict(wecker={"kurs_unter": -1})):
+        with pytest.raises(ValueError): c(**bad)
+    j = [c(), c(id="neu", urteil="nein")]; assert I.watches(j[:1], "2026-12-01") and not I.watches(j, "2026-12-01") and not I.watches(j[:1], "2028-01-01")
+
+def test_messung_gegen_etf():
+    ix = pd.bdate_range("2026-11-02", "2027-11-30"); n = len(ix); f = lambda a, b: pd.DataFrame({N[0]: a, X: b}, ix, dtype=float)
+    i0 = ix.get_loc("2026-11-06"); a = np.where(np.arange(n) < i0, 50, 100.); b = np.full(n, 200.); cut = ix.get_indexer([pd.Timestamp("2026-12-06")], "pad")[0]; a[cut:] = 110; b[cut:] = 210
+    d = np.zeros(n); d[i0] = 5; d[i0 + 1] = 2; p = {"open": f(a, b), "close": f(a, b), "div": f(d, np.zeros(n))}; u = data.universe()
+    e = eintrag(id="20261105-1200-A-analyse"); day = {"d": "2026-12-08"}
+    def fetch(t, since, uni): return {k: v.loc[since:day["d"], t] for k, v in p.items()}
+    r = M.measure([e], {}, fetch, u, X)[e["id"]]; assert r["start"] == "2026-11-06" and not r["punkte"] and r["jetzt"]["aktie"] == pytest.approx(12.2)   # Sprung davor zählt nicht, Dividende schon
+    day["d"] = "2026-12-31"; m = M.measure([e], {e["id"]: r}, fetch, u, X); q = m[e["id"]]["punkte"]["1"]; assert q["etf"] == 5 and q["diff"] == pytest.approx(7.2)
+    p["close"][N[0]] *= 2; day["d"] = "2027-11-30"; m = M.measure([e], m, fetch, u, X); assert m[e["id"]]["punkte"]["1"] == q and set(m[e["id"]]["punkte"]) == {"1", "3", "6", "12"}
+    assert M.measure([e], m, None, u, X) == m                                     # fertig gemessen, kein Abruf mehr
+    k = [{**e, "chance": 60}, {**e, "id": "20261109-1200-A-analyse", "chance": 60}]; m[k[1]["id"]] = m[e["id"]]
+    s = M.summary(k, m); assert s["fertig"] == 1 and s["sicherheit"][2] == {"gruppe": "über 55 %", "n": 1, "gesagt": 60, "echt": 100} and s["urteile"][0]["monate"][6]["besser"] == 1
+
+def test_handy_wird_nie_geraten(monkeypatch):
+    assert L.target(["mobile_app_a"], "") == "mobile_app_a" and L.target(["mobile_app_a", "mobile_app_b"], "") is None and L.target(["mobile_app_a", "mobile_app_b"], "notify.mobile_app_b") == "mobile_app_b"
+    sent = []; monkeypatch.setattr(L, "call", lambda p, b=None: sent.append(p) or [{"domain": "notify", "services": {"mobile_app_a": {}, "notify": {}}}])
+    assert L.send("t", "x", "", "k:1") == (True, "Ans Handy geschickt (mobile_app_a).") and sent[-1] == "services/notify/mobile_app_a"
+    assert "gibt es nicht" in L.send("t", "x", "mobile_app_z", "k")[1]
+    log = []; [L.add(log, datetime(2026, 11, 2, h), "a", "gleich") for h in (1, 2)]; L.add(log, datetime(2026, 11, 2, 3), "a", "neu"); assert [x["n"] for x in log] == [2, 1]
+
+def test_warnungen(web, monkeypatch):
+    go, c, book = web; go("2026-11-04"); now = A.berlin().replace(hour=11); ks = lambda t=now: [k.split(":")[0] for k, _, _ in A.checks(t)]
+    A.box["start"] = A.box["journal_ok"] = now - pd.Timedelta(hours=2); A.box["watch"]["checked"] = now.isoformat(); assert ks() == ["suche"] and not ks(now.replace(hour=9))
+    book["laeufe"].append({"zeit": "2026-11-05 08:14", "text": "ok"}); go(); assert not ks()
+    A.box["watch"]["events"] = [{"zeit": "2026-11-05T08:30:10", "gestartet": True, "text": "", "hinweis": ""}]; assert ks() == ["start"]
+    book["laeufe"].append({"zeit": "2026-11-05 08:33", "text": "ok"}); go(); assert not ks()
+    book["laeufe"].pop(0); go(); assert ks() == ["suche"]                       # nur der Wächter hat etwas geliefert
+    A.box["start"] = A.box["journal_ok"] = now - pd.Timedelta(hours=9); A.box["watch"]["checked"] = (now - pd.Timedelta(hours=4)).isoformat(); A.box["loaded_for"] = "2026-11-03"
+    assert {"kurse", "tagebuch", "waechter"} <= set(ks()); sent = []; monkeypatch.setattr(A, "berlin", lambda: now); monkeypatch.setattr(L, "send", lambda *a: sent.append(a) or (True, "ok")); A.box["checked"] = 0; A.check_all(); k = len(sent); A.box["checked"] = 0; A.check_all(); assert k and len(sent) == k
+
+def test_alte_staende_bleiben_und_chance_kommt_nach(web, tmp_path):
+    go, c, book = web; go("2026-11-04"); e = eintrag(urteil="beobachten", ausloeser="Die Quartalszahlen", datum="2026-11-05"); book["eintraege"].append(e); go()
+    (tmp_path / "waechter.json").write_text(json.dumps({"since": "2026-11-01T00:00:00", "words": {"Öl": {}}, "muted": {}, "events": [], "checked": None})); A.load(); assert A.box["watch"]["words"] and A.box["watch"]["waiting"] == {}
+    e.update(wecker={"termin": "2027-01-22"}, these="Eine nachträglich geänderte These"); go()
+    r = c.get("/api/status").json; assert "geändert" not in r["journal"][0]["these"]; assert r["watch"]["list"][0]["wecker"] == {"termin": "2027-01-22"} and r["journal"][0]["urteil"] == "beobachten"
+    go("2026-11-05"); go("2026-11-16"); A.judge(); assert c.get("/api/status").json["journal"][0]["mess"]["start"] >= "2026-11-05"; assert "nachgemessen" in c.get("/api/protokoll.txt").get_data(as_text=True)
+    (tmp_path / "protokoll.json").write_text("{kaputt"); A.load(); assert A.box["d"]["journal"]
 
 def test_waechter_startet_claude_und_verraet_nichts(web, monkeypatch, tmp_path):
     go, c, book = web; go("2026-11-04"); h = {"X-Depot": "1"}; sent = []
@@ -192,7 +253,7 @@ def test_waechter_startet_claude_und_verraet_nichts(web, monkeypatch, tmp_path):
         def __exit__(s, *a): pass
         def read(s, n=0): return b"{}"
     monkeypatch.setattr(W.urllib.request, "urlopen", lambda r, timeout: sent.append(r) or R())
-    monkeypatch.setattr(W, "headlines", lambda: []); monkeypatch.setattr(W, "news_events", lambda *a: [("news:x", "Großes Ereignis")]); monkeypatch.setattr(A, "markets", lambda: (pd.DataFrame(), {}))
+    monkeypatch.setattr(W, "headlines", lambda: []); monkeypatch.setattr(W, "news_events", lambda *a: [("news:x", "Großes Ereignis")]); monkeypatch.setattr(A, "markets", lambda extra: (pd.DataFrame(), {}, {}))
     A.watch(); A.watch(); assert len(sent) == 1 and json.loads(sent[0].data) == {"text": "Großes Ereignis"} and sent[0].headers["Authorization"] == "Bearer geheim123"
     x = c.get("/api/status"); assert x.json["watch"]["events"][0]["gestartet"] and "geheim" not in x.get_data(as_text=True)
     assert not W.fire("https://boese.de/v1/claude_code/routines/trig_abc123/fire", "geheim123", "x")[0] and len(sent) == 1

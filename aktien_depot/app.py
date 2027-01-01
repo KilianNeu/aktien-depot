@@ -17,6 +17,8 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 import data
 import engine
 import ideen
+import melden
+import messen
 import waechter
 
 DATA_DIR = os.environ.get("DATA_DIR", os.path.join(data.HERE, "daten"))
@@ -38,7 +40,8 @@ lock = threading.RLock()         # schützt box["d"]
 refresh_lock = threading.Lock()  # höchstens ein Kursabruf gleichzeitig
 box = {"d": None, "scan": None, "missing": [], "note": "", "busy": "Startet …", "ok": False,
        "loaded_for": None, "tried": 0.0, "detail": {}, "polled": 0.0, "idea_note": "",
-       "watch": None, "watch_lock": threading.Lock()}
+       "watch": None, "watch_lock": threading.Lock(), "mess": {"for": None, "werte": {}}, "mess_tried": 0.0,
+       "tech": {"log": [], "warned": {}}, "start": None, "journal_ok": None, "checked": 0.0}
 
 
 def path(name):
@@ -51,6 +54,27 @@ def write(name, obj):
         f.flush()
         os.fsync(f.fileno())
     os.replace(path(name + ".neu"), path(name))
+
+
+def record(kind, text, ok=True, save=True):
+    """Zeile ins Technik-Protokoll."""
+    (log.info if ok else log.warning)("%s: %s", kind, text)
+    with melden.lock:
+        melden.add(box["tech"]["log"], berlin(), kind, text, ok)
+        if save:
+            write("protokoll.json", box["tech"])
+
+
+def warn(key, title, text):
+    """Warnung in Home Assistant und aufs Handy, dieselbe höchstens einmal am Tag."""
+    now, seen = berlin(), box["tech"]["warned"]
+    if key in seen and now - datetime.fromisoformat(seen[key]) < pd.Timedelta(hours=24):
+        return
+    ok, how = melden.send(title, text, option("handy"), key)
+    if ok or not INGRESS:       # sonst beim nächsten Durchgang noch einmal versuchen
+        box["tech"]["warned"] = {**{k: t for k, t in seen.items() if now - datetime.fromisoformat(t) < pd.Timedelta(days=7)},
+                                 key: now.isoformat()}
+    record("Warnung", f"{title}: {text} {how}", False)
 
 
 def fresh(cfg):
@@ -79,7 +103,17 @@ def load():
     box["watch"] = waechter.new_state(berlin())
     if os.path.exists(path("waechter.json")):
         with open(path("waechter.json"), encoding="utf-8") as f:
-            box["watch"] = json.load(f)
+            box["watch"].update(json.load(f))
+    box.update(mess={"for": None, "werte": {}}, tech={"log": [], "warned": {}}, mess_tried=0.0, checked=0.0,
+               start=berlin(), journal_ok=berlin())
+    for name, key in (("messung.json", "mess"), ("protokoll.json", "tech")):
+        try:
+            with open(path(name), encoding="utf-8") as f:
+                box[key].update(json.load(f))
+        except FileNotFoundError:
+            pass
+        except ValueError:      # Nebendaten dürfen den Start nie verhindern
+            log.warning("%s war beschädigt und beginnt neu", name)
 
 
 def needed(d):
@@ -168,7 +202,7 @@ def refresh(force=False):
         day = str(data.last_complete_day().date())
         if not force and (box["loaded_for"] == day or time.time() - box["tried"] < RETRY):
             return
-        box["tried"] = time.time()
+        box["tried"] = began = time.time()
         box["busy"] = "Lädt Kurse …"
         with lock:      # auf einer Kopie rechnen: ganz oder gar nicht
             base = box["d"]
@@ -191,10 +225,13 @@ def refresh(force=False):
             if not commit(base, d):
                 return
         box.update(loaded_for=day, ok=True, missing=prices["missing"])
-        log.info("Kurse bis %s verarbeitet", d["depots"]["ideen"]["last_day"])
+        gone = f", ohne Kurs: {', '.join(prices['missing'])}" if prices["missing"] else ""
+        record("Kurse", f"Bis {d['depots']['ideen']['last_day']} verarbeitet, "
+                      f"Dauer {time.time() - began:.0f} Sekunden{gone}", not gone)
     except Exception as e:
         log.exception("Kursabruf fehlgeschlagen")
         box.update(ok=False, note=f"Kursabruf fehlgeschlagen, neuer Versuch in 2 Stunden: {e}")
+        record("Kurse", f"Abruf fehlgeschlagen: {e}", False)
     finally:
         box["busy"] = ""
         refresh_lock.release()
@@ -253,10 +290,11 @@ def poll(force=False):
         now = datetime.now(ZoneInfo("Europe/Berlin"))
         base = box["d"]
         d = json.loads(json.dumps(base))
-        known = {j["id"] for j in d["journal"]}
+        known, news = {j["id"] for j in d["journal"]}, []
         for raw in book.get("eintraege", []):
             key = str(raw.get("id") if isinstance(raw, dict) else raw)[:60]
             if key in known:
+                complete(d, key, raw)
                 continue
             known.add(key)
             entry = {"id": key, "seen": now.strftime("%Y-%m-%d %H:%M")}
@@ -269,45 +307,124 @@ def poll(force=False):
             except ValueError as x:
                 entry.update(art="fehler", status="ungültig", note=str(x))
             d["journal"].append(entry)
+            news.append(f"{entry.get('aktie', key)}: {entry['status']}")
         d["runs"] = [{"zeit": str(r.get("zeit"))[:30], "text": str(r.get("text"))[:1500]}
                      for r in book.get("laeufe", [])[-60:] if isinstance(r, dict)]
         if d["journal"] != base["journal"] or d["runs"] != base["runs"]:
-            commit(base, d)
-        box["idea_note"] = ""
+            if commit(base, d):
+                record("Tagebuch", "Neue Einträge: " + ", ".join(news) if news else "Neuer Lauf eingetragen")
+        if box["idea_note"]:
+            record("Tagebuch", "Wieder erreichbar")
+        box.update(idea_note="", journal_ok=berlin())
     except Exception as e:
-        log.warning("Tagebuch nicht abrufbar: %s", e)
+        record("Tagebuch", f"Nicht abrufbar: {e}", False)
         box["idea_note"] = f"Das Analyse-Tagebuch war nicht abrufbar, neuer Versuch in 10 Minuten: {e}"
     finally:
         refresh_lock.release()
+
+
+def complete(d, key, raw):
+    """Chance und Wecker nachtragen, falls sie beim ersten Abholen noch fehlten. Urteile ändern sich nie."""
+    j = next(j for j in d["journal"] if j["id"] == key)
+    if j.get("art") == "analyse" and isinstance(raw, dict) and any(k in raw and k not in j for k in ("chance", "wecker")):
+        try:
+            e = ideen.check(raw, UNI, data.ETF)
+            j.update({k: e[k] for k in ("chance", "wecker") if k in e and k not in j})
+        except ValueError:
+            pass
+
+
+def judge():
+    """Einmal am Tag nachmessen, wie gut die Urteile waren."""
+    day = box["loaded_for"]
+    if not day or box["mess"]["for"] == day or time.time() - box["mess_tried"] < RETRY:
+        return
+    box["mess_tried"] = time.time()
+    try:
+        entries = [j for j in box["d"]["journal"] if j.get("art") == "analyse"]
+        new = messen.measure(entries, box["mess"]["werte"], lambda *a: data.fetch(*a, may_miss=1), UNI, data.ETF)
+        box["mess"] = {"for": day, "werte": new}
+        write("messung.json", box["mess"])
+        record("Messung", f"{len(new)} von {len(entries)} Urteilen nachgemessen")
+    except Exception as e:
+        log.exception("Messung fehlgeschlagen")
+        record("Messung", f"Fehlgeschlagen, neuer Versuch in 2 Stunden: {e}", False)
+
+
+def checks(now):
+    """Läuft alles? Gibt [(Kennung, Titel, Text)] der Probleme zurück."""
+    d, st, out, up = box["d"], box["watch"], [], now - box["start"]
+    if d["paused"]:
+        return out
+    hours, held = lambda n: pd.Timedelta(hours=n), needed(d) & set(box["missing"])
+    if up > hours(3) and 9 <= now.hour < 22 and box["loaded_for"] != str(data.last_complete_day().date()):
+        out.append(("kurse", "Aktien-Depot: Kurse fehlen", "Die Kurse von gestern konnten bisher nicht geladen werden. Die App versucht es weiter."))
+    if held:
+        out.append(("aktie:" + ",".join(sorted(held)), "Aktien-Depot: Kurs fehlt", "Kein Kurs für: " + ", ".join(UNI[t]["name"] for t in sorted(held))))
+    if now - box["journal_ok"] > hours(6):
+        out.append(("tagebuch", "Aktien-Depot: Tagebuch nicht erreichbar", "Seit über 6 Stunden kommen keine Analysen an."))
+    seen = datetime.fromisoformat(st["checked"]) if st["checked"] else box["start"]
+    if min(now - seen, up) > hours(3):
+        out.append(("waechter", "Aktien-Depot: Wächter steht", "Der Wächter konnte seit über 3 Stunden nichts prüfen."))
+    if box["idea_note"] or not box["scan"]:     # ohne Tagebuch wären die folgenden Meldungen falsch
+        return out
+    runs = [datetime.fromisoformat(r["zeit"]) for r in d["runs"] if ideen.stamp(r["zeit"])]
+    started = [datetime.fromisoformat(e["zeit"]) for e in st["events"] if e["gestartet"]]
+    today, mine = [r for r in runs if r.date() == now.date()], [s for s in started if s.date() == now.date()]
+    if now.weekday() < 5 and (now.hour, now.minute) >= (10, 30) and up > hours(1) and len(today) <= len(mine) \
+            and not (today and (not mine or min(today) < min(mine))):
+        out.append((f"suche:{now.date()}", "Aktien-Depot: Suche ausgefallen", "Die tägliche Suche hat heute nichts eingetragen. Schau in Claude bei den geplanten Aufgaben nach."))
+    for s in started:
+        if hours(2) < now - s < hours(24) and not any(r >= s.replace(second=0) for r in runs):
+            out.append((f"start:{s.isoformat()}", "Aktien-Depot: Analyse ohne Ergebnis", f"Der Wächter hat um {s:%H:%M} Uhr eine Analyse gestartet, aber es kam kein Ergebnis an."))
+    return out
+
+
+def check_all():
+    if time.time() - box["checked"] >= POLL:
+        box["checked"] = time.time()
+        for key, title, text in checks(berlin()):
+            warn(key, title, text)
 
 
 def berlin():
     return datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None, microsecond=0)
 
 
-def secrets():
-    """Adresse und Schlüssel aus den App-Einstellungen in Home Assistant. Gehen nie an die Oberfläche."""
+def option(name):
+    """Wert aus den App-Einstellungen in Home Assistant."""
     try:
         with open(path("options.json"), encoding="utf-8") as f:
-            o = json.load(f)
-        return str(o.get("claude_adresse") or "").strip(), str(o.get("claude_schluessel") or "").strip()
+            return str(json.load(f).get(name) or "").strip()
     except (OSError, ValueError):
-        return "", ""
+        return ""
 
 
-def markets():
-    """Tageskurse der beobachteten Märkte und der eigenen Aktien samt laufendem Tag."""
+def secrets():
+    """Adresse und Schlüssel für Claude. Gehen nie an die Oberfläche."""
+    return option("claude_adresse"), option("claude_schluessel")
+
+
+def markets(extra=()):
+    """Tageskurse der beobachteten Märkte und der eigenen Aktien samt laufendem Tag, dazu die Kurse in `extra`."""
     import yfinance as yf
     names = {**waechter.MARKETS, **{t: f"Deine Aktie {UNI[t]['name']}" for t in box["d"]["depots"]["ideen"]["pos"]
                                     if t in UNI and t != data.ETF}}
-    raw = yf.download(list(names), period="6mo", auto_adjust=False, progress=False, threads=4)["Close"]
+    raw = yf.download(list({*names, *extra}), period="6mo", auto_adjust=False, progress=False, threads=4)["Close"]
     raw.index = pd.to_datetime(raw.index).tz_localize(None).normalize()
-    return raw[raw.index <= pd.Timestamp(berlin().date())], names
+    raw = raw[raw.index <= pd.Timestamp(berlin().date())]
+    recent = raw[raw.index >= pd.Timestamp(berlin().date()) - pd.Timedelta(days=5)].ffill()
+    prices = {t: float(recent[t].iloc[-1]) for t in extra if t in recent and len(recent) and pd.notna(recent[t].iloc[-1])}
+    return raw[[t for t in names if t in raw]], names, prices
 
 
 def start_analysis(st, text, now):
     ok, why = waechter.fire(*secrets(), text)
+    last = st["events"][-1] if st["events"] else None
+    if last and not last["gestartet"] and last["text"] == text:     # Wiederholung, keine neue Zeile
+        st["events"].pop()
     st["events"] = (st["events"] + [{"zeit": now.isoformat(), "text": text, "gestartet": ok, "hinweis": why}])[-100:]
+    record("Start", why, ok)
     return ok, why
 
 
@@ -316,18 +433,31 @@ def watch():
     now = berlin()
     with box["watch_lock"]:
         st = json.loads(json.dumps(box["watch"]))
-        events = waechter.news_events(st, waechter.headlines(), now)
+        items = waechter.headlines()
+        events, seen = waechter.news_events(st, items, now), f"{len({p for p, _ in items})} Medien"
         if now.weekday() < 5 and 9 <= now.hour < 22:
-            close, names = markets()
-            if len(close) and close.index[-1] == pd.Timestamp(now.date()):
-                events += waechter.market_events(close, names)
+            watched = [{**j, "name": UNI[j["aktie"]]["name"]} for j in ideen.watches(box["d"]["journal"], str(now.date()))]
+            prices = {}
+            try:
+                close, names, prices = markets([j["aktie"] for j in watched])
+                if len(close) and close.index[-1] == pd.Timestamp(now.date()):
+                    events += waechter.market_events(close, names)
+                seen += f", {int(close.iloc[-1:].notna().sum().sum())} von {len(names)} Märkten"
+            except Exception as e:      # Schlagzeilen und Termine trotzdem auswerten
+                record("Wächter", f"Marktkurse nicht abrufbar: {e}", False)
+            events += waechter.wake_events(watched, prices, st["woken"], str(now.date()))
         st["checked"] = now.isoformat()
-        text = None if box["d"]["paused"] else waechter.due(st, events, now)
+        for text in waechter.queue(st, events, now):
+            record("Wächter", f"Verfallen, weil die Analyse einen Tag lang nicht starten konnte: {text}", False)
+        keys, text = ([], "") if box["d"]["paused"] or not all(secrets()) else waechter.ready(st, now)
         if text:
-            log.info("Wächter: %s", text)
-            start_analysis(st, text, now)
+            ok, why = start_analysis(st, text, now)
+            waechter.settle(st, keys, ok, now)
+            if not ok:
+                warn("starten", "Aktien-Depot: Analyse nicht gestartet", f"{why} Neuer Versuch in etwa einer Stunde.")
         write("waechter.json", st)
         box["watch"] = st
+    record("Wächter", f"Geprüft: {seen}")
 
 
 def watcher():
@@ -335,14 +465,18 @@ def watcher():
         try:
             watch()
         except Exception as e:
-            log.warning("Wächter: %s", e)
+            log.exception("Wächter")
+            record("Wächter", f"Durchgang abgebrochen: {e}", False)
         time.sleep(WATCH)
 
 
 def worker():
     while True:
-        refresh()
-        poll()
+        for step in (refresh, poll, judge, check_all):
+            try:
+                step()
+            except Exception:       # ein Fehler darf den Ablauf nie beenden
+                log.exception("Ablauf: %s", step.__name__)
         time.sleep(60)
 
 
@@ -404,9 +538,14 @@ def status():
                    fees=st["fees"], slip=st["slip"], taxes=st["taxes"], dividends=st["dividends"],
                    pos=pos, comp=comp, orders=[book_value(d, o) for o in st["orders"]],
                    trades=[{**book_value(d, x), "n": n} for n, x in enumerate(st["trades"])][-300:][::-1],
-                   journal=[{**j, **(info(j["aktie"]) if j.get("aktie") else {})} for j in d["journal"][-300:][::-1]],
+                   journal=[{**j, "mess": box["mess"]["werte"].get(j["id"]), **(info(j["aktie"]) if j.get("aktie") else {})} for j in d["journal"][-300:][::-1]],
                    watch={"connected": all(secrets()), "checked": box["watch"]["checked"],
-                          "events": box["watch"]["events"][-30:][::-1]},
+                          "events": box["watch"]["events"][-30:][::-1],
+                          "waiting": [w["text"] for w in box["watch"]["waiting"].values()],
+                          "list": [{**info(j["aktie"]), "id": j["id"], "wecker": j["wecker"], "ausloeser": j["ausloeser"],
+                                    "gemeldet": any(k.startswith(f"wecker:{j['id']}:") for k in box["watch"]["woken"])}
+                                   for j in ideen.watches(d["journal"], str(berlin().date()))]},
+                   tech=box["tech"]["log"][-60:][::-1], mess=messen.summary(d["journal"], box["mess"]["werte"]),
                    runs=d["runs"][::-1], next_select=d["next_select"], scan_day=(scan or {}).get("day"),
                    days=[c[0] for c in st["curve"]],
                    lines={k: [c[1] for c in s["curve"]] for k, s in d["depots"].items()})
@@ -425,7 +564,7 @@ def export():
     safe = lambda r: ["'" + x if isinstance(x, str) and x and x[0] in "=+-@" and not x[1:2].isdigit() else x for x in r]
     w.writerow(["Datum", "Was", "Aktie", "Kürzel", "Stück", "Kurs €", "Betrag €", "Gebühr €", "Kursabstand €",
                 "Gewinn nach Gebühren €", "Gewinn %", "Steuer €", "Grund", "These", "Ereignis", "Gegenargument",
-                "Widerlegt wenn", "Quellen"])
+                "Widerlegt wenn", "Quellen", "Chance %", *(f"Vorsprung zum ETF nach {m} Mon. (Punkte)" for m in messen.MONTHS)])
     by = {j["id"]: j for j in d["journal"]}
     rows = []
     for x in d["depots"]["ideen"]["trades"]:
@@ -440,7 +579,9 @@ def export():
                      info(j["aktie"])["name"] if j.get("aktie") else "", j.get("aktie", ""), "", "", "", "", "", "",
                      "", "", j.get("grund") or j["note"], j.get("these", ""), j.get("ereignis", ""),
                      j.get("gegenargument", ""), j.get("widerlegt_wenn", ""),
-                     " | ".join(q["url"] for q in j.get("quellen", []))])
+                     " | ".join(q["url"] for q in j.get("quellen", [])), j.get("chance", ""),
+                     *(de(box["mess"]["werte"].get(j["id"], {}).get("punkte", {}).get(str(m), {}).get("diff"), 1)
+                       for m in messen.MONTHS)])
     for r in sorted(rows, key=lambda r: r[0]):
         w.writerow(safe(r))
     return Response("\ufeff" + out.getvalue(), mimetype="text/csv",
@@ -533,6 +674,21 @@ def test_watch():
     finally:
         box["watch_lock"].release()
     return jsonify(ok=ok, note=why)
+
+
+@app.post("/api/melden/test")
+def test_message():
+    ok, how = melden.send("Aktien-Depot: Test", "So sehen Warnungen aus.", option("handy"), "test")
+    record("Testmeldung", how, ok)
+    return jsonify(ok=ok, note=how)
+
+
+@app.get("/api/protokoll.txt")
+def protocol():
+    rows = [f"{x['zeit']}  {'ok    ' if x['ok'] else 'FEHLER'}  {x['art']}: {x['text']}" +
+            (f" ({x['n']}-mal, zuletzt {x['bis'][11:]})" if x["n"] > 1 else "") for x in box["tech"]["log"]]
+    return Response("\n".join(rows), mimetype="text/plain",
+                    headers={"Content-Disposition": "attachment; filename=aktien-protokoll.txt"})
 
 
 @app.post("/api/refresh")

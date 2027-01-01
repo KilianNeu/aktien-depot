@@ -28,6 +28,7 @@ LEARN = timedelta(days=2)
 WINDOW, MEMORY = timedelta(hours=4), timedelta(days=7)
 MUTE = timedelta(days=3)
 MAX_PER_DAY, GAP = 2, timedelta(hours=2)
+KEEP, RETRY = timedelta(hours=24), timedelta(minutes=55)
 FIRE = re.compile(r"https://api\.anthropic\.com/v1/claude_code/routines/[\w-]{5,80}/fire")
 COMMON = set("""Millionen Milliarden Prozent Deutschland Deutsche Deutschen Deutscher Europa Unternehmen Konzern
 Regierung Präsident Bundesregierung Wirtschaft Aktien Aktie Börse Anleger Montag Dienstag Mittwoch Donnerstag Freitag
@@ -37,7 +38,8 @@ Wegen Trotz Ticker Newsblog Liveblog Überblick Interview Kommentar Analyse Podc
 
 
 def new_state(now):
-    return {"since": now.isoformat(), "words": {}, "muted": {}, "events": [], "checked": None}
+    return {"since": now.isoformat(), "words": {}, "muted": {}, "events": [], "checked": None,
+            "waiting": {}, "woken": {}, "retry": None}
 
 
 def headlines():
@@ -104,17 +106,56 @@ def market_events(close, names):
     return [(k, text) for k, _, text in sorted(out, key=lambda e: -e[1])]
 
 
-def due(st, events, now):
-    """Filtert bereits gemeldete Ereignisse und hält das Tageslimit ein. Gibt den Text zum Start zurück."""
-    st["muted"] = {k: t for k, t in st["muted"].items() if now - datetime.fromisoformat(t) < MUTE}
-    new = [(k, x) for k, x in events if k not in st["muted"]]
+def wake_events(watches, prices, woken, today):
+    """Beobachtungen, deren Kursmarke oder Termin erreicht ist. Jede Marke meldet sich nur einmal."""
+    out = []
+    num = lambda v: f"{v:.2f}".replace(".", ",")
+    for w in watches:
+        k, hit = w["wecker"], []
+        p = prices.get(w["aktie"])
+        if p and "kurs_unter" in k and p <= k["kurs_unter"]:
+            hit.append(("unter", f"Der Kurs ist mit {num(p)} unter die Marke {num(k['kurs_unter'])} gefallen."))
+        if p and "kurs_ueber" in k and p >= k["kurs_ueber"]:
+            hit.append(("ueber", f"Der Kurs ist mit {num(p)} über die Marke {num(k['kurs_ueber'])} gestiegen."))
+        if "termin" in k and today >= k["termin"]:
+            hit.append(("termin", f"Der vorgemerkte Termin {k['termin']} ist erreicht."))
+        for what, text in hit:
+            key = f"wecker:{w['id']}:{what}"
+            if key not in woken:
+                out.append((key, f"Beobachtete Aktie {w['name']} ({w['aktie']}): {text} Wir warten auf: {w['ausloeser']}"))
+    return out
+
+
+def queue(st, events, now):
+    """Merkt neue Ereignisse vor. Was nach einem Tag nicht gestartet werden konnte, verfällt."""
+    age = lambda t: now - datetime.fromisoformat(t)
+    st["muted"] = {k: t for k, t in st["muted"].items() if age(t) < MUTE}
+    st["woken"] = {k: t for k, t in st["woken"].items() if age(t) < timedelta(days=400)}
+    lost = [w["text"] for w in st["waiting"].values() if age(w["zeit"]) >= KEEP]
+    st["waiting"] = {k: w for k, w in st["waiting"].items() if age(w["zeit"]) < KEEP}
+    for k, text in events:
+        if k not in st["muted"] and k not in st["woken"]:
+            st["waiting"].setdefault(k, {"text": text, "zeit": now.isoformat()})
+    return lost
+
+
+def ready(st, now):
+    """Darf jetzt gestartet werden? Gibt (Kennungen, Text) zurück, sonst ([], "")."""
     fired = [datetime.fromisoformat(e["zeit"]) for e in st["events"] if e["gestartet"]]
-    if not new or sum(t.date() == now.date() for t in fired) >= MAX_PER_DAY or \
-            (fired and now - max(fired) < GAP):
-        return None
-    for k, _ in new:
-        st["muted"][k] = now.isoformat()
-    return " ".join(x for _, x in new[:5])[:1800]
+    if not st["waiting"] or sum(t.date() == now.date() for t in fired) >= MAX_PER_DAY or \
+            (fired and now - max(fired) < GAP) or (st["retry"] and now < datetime.fromisoformat(st["retry"])):
+        return [], ""
+    # Beobachtungen zuerst, sie wurden bewusst vorgemerkt
+    keys = sorted(st["waiting"], key=lambda k: not k.startswith("wecker:"))[:4]
+    return keys, " ".join(st["waiting"][k]["text"][:700] for k in keys)
+
+
+def settle(st, keys, ok, now):
+    """Nach dem Startversuch: Erledigtes stumm schalten, Fehlgeschlagenes in einer Stunde wiederholen."""
+    st["retry"] = None if ok else (now + RETRY).isoformat()
+    for k in keys if ok else []:
+        del st["waiting"][k]
+        st["woken" if k.startswith("wecker:") else "muted"][k] = now.isoformat()
 
 
 def fire(url, token, text):

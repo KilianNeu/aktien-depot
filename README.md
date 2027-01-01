@@ -18,18 +18,28 @@ Neue Versionen zeigt Home Assistant unter **Einstellungen** als Update an.
 ## Ablauf
 
 - **Werktags morgens:** Die KI trägt ihre Analyse in das Tagebuch auf dem Zweig `ideen` ein. Was sie dabei beachtet, steht in `AUFTRAG.md`.
-- **Alle 30 Minuten:** Der Wächter prüft ohne KI 30 Märkte, die eigenen Aktien und die Schlagzeilen von neun Medien. Bei Ungewöhnlichem startet er höchstens zweimal am Tag eine zusätzliche Analyse.
+- **Alle 30 Minuten:** Der Wächter prüft ohne KI 30 Märkte, die eigenen Aktien und die Schlagzeilen von neun Medien. Dazu kommen die Kursmarken und Termine beobachteter Aktien. Bei Ungewöhnlichem startet er höchstens zweimal am Tag eine zusätzliche Analyse. Klappt ein Start nicht, versucht er es einen Tag lang stündlich wieder.
 - **Alle 10 Minuten:** Die App holt neue Einträge ab, prüft sie und plant Orders für die nächste Eröffnung.
-- **Täglich nach 22:30 Uhr:** Kurse laden, Orders ausführen, Depot bewerten, Notbremse prüfen.
+- **Täglich nach 22:30 Uhr:** Kurse laden, Orders ausführen, Depot bewerten, Notbremse prüfen und jedes frühere Urteil mit dem ETF vergleichen.
 
 ## Wächter mit Claude verbinden
 
-1. Im Browser [claude.ai/code/routines](https://claude.ai/code/routines) öffnen, die Aufgabe „Tägliche Aktien-Suche“ wählen und im Menü **Edit** antippen.
+1. Im Browser [claude.ai/code/routines](https://claude.ai/code/routines) öffnen, die Aufgabe „Aktien-Wächter“ wählen und im Menü **Edit** antippen.
 2. Bei **Trigger** auf **+** und **API** gehen. Die **Fire URL** kopieren, dann **Generate token** antippen und das Token kopieren. Es wird nur einmal angezeigt.
 3. In Home Assistant die App öffnen, unter **Konfiguration** beides eintragen, speichern und die App neu starten.
 4. Im Reiter „Tagebuch“ auf **Verbindung testen** tippen.
 
 Das Token kann nur diese eine Aufgabe starten. Es gehört nirgendwo anders hin, auch nicht in einen Chat.
+
+## Warnungen aufs Handy
+
+Fällt eine Suche aus, fehlen Kurse oder steht der Wächter, meldet die App das in Home Assistant und auf dem Handy. Dafür muss die Home-Assistant-App auf dem Handy angemeldet sein. Bei mehreren Handys unter **Konfiguration** den Namen eintragen. Im Reiter „Tagebuch“ gibt es eine Testnachricht.
+
+Bei einem kompletten Ausfall von Home Assistant kommt keine Warnung.
+
+## Stimmen die Urteile?
+
+Die App verfolgt jede analysierte Aktie weiter, auch abgelehnte, und vergleicht sie nach 1, 3, 6 und 12 Monaten mit dem ETF: ab der ersten Eröffnung nach dem Urteil, in Euro, mit Dividenden und vor Kosten. Das Ergebnis steht im Reiter „Vergleich“. Unter 30 Fällen ist es kaum mehr als Zufall. Ohne die App geht es mit `python werkzeug/bilanz.py tagebuch.json`.
 
 ## Feste Grenzen in der App
 

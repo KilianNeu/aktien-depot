@@ -21,6 +21,24 @@ a.add_argument("--lauf", required=True)
 a = a.parse_args()
 with open(a.tagebuch, encoding="utf-8") as f:
     book = json.load(f)
+
+
+def far(e):
+    """Liegt eine Kursmarke schon erreicht oder unplausibel weit weg? Schützt vor falscher Währung."""
+    marks = {k: v for k, v in e.get("wecker", {}).items() if k != "termin"}
+    if not marks:
+        return
+    import yfinance as yf
+    try:
+        p = float(yf.Ticker(e["aktie"]).history(period="5d", auto_adjust=False)["Close"].dropna().iloc[-1])
+    except Exception:
+        print(f"Hinweis: Kurs von {e['aktie']} nicht abrufbar, Kursmarken ungeprüft")
+        return
+    for k, v in marks.items():
+        if (v >= p) == (k == "kurs_unter") or not p / 2.5 < v < p * 2.5:
+            raise ValueError(f"wecker: {k} {v} passt nicht zum aktuellen Kurs {p:.2f} (Währung der Börse, in London Pence)")
+
+
 now, uni = datetime.now(ZoneInfo("Europe/Berlin")), data.universe()
 known = {e["id"] for e in book["eintraege"]}
 new = []
@@ -31,7 +49,8 @@ for e in new:
     e["datum"] = now.strftime("%Y-%m-%d")       # immer der echte Tag, nie rückdatiert
     e["id"] = f"{now:%Y%m%d-%H%M}-{e.get('aktie')}-{e.get('art')}"
     try:
-        e = ideen.check(e, uni, data.ETF)
+        e = ideen.check(e, uni, data.ETF, new=True)
+        far(e)
     except ValueError as x:
         sys.exit(f"Nichts gespeichert. Fehler bei {e.get('aktie')}: {x}")
     if e["id"] in known:
